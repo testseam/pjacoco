@@ -173,20 +173,16 @@ public final class MessagingAdvice {
                 Map<Long, io.pjacoco.agent.store.ClassProbes> snapshot = shared.snapshot();
                 TestStoreRegistry reg = registry;
                 for (TestStore target : (TestStore[]) state[SHARED_TARGETS]) {
-                    // false: the test closed during the call and already took what was recorded so far
-                    if (!target.detachLiveSource(shared)) continue;
-                    TestStore into = target;
+                    // Merge and count as one step with the store's closing: a stop or an eviction at
+                    // this very moment either took the batch already (false) or waits for this.
+                    if (target.completeLiveSource(shared, snapshot)) continue;
                     try {
-                        // The store can have left the registry without closing (the test was retried, or
-                        // a store that looked idle during the batch was evicted). Merging into it would
-                        // lose the batch, so take the store the registry holds for that test now.
-                        if (reg != null && reg.peek(target.testId()) != target) {
-                            TestStore current = reg.active(target.testId(), "header");
-                            if (current != null) into = current;
-                        }
+                        // False also when the test was retried: the batch was handed on to the store
+                        // of the new attempt, which is where it has to be completed. A store that never
+                        // had this batch attached refuses it, so nothing is merged twice.
+                        TestStore current = reg == null ? null : reg.peek(target.testId());
+                        if (current != null && current != target) current.completeLiveSource(shared, snapshot);
                     } catch (Throwable ignored) { }
-                    into.mergeFrom(snapshot);
-                    into.recordSharedBatch();
                 }
             }
         } catch (Throwable ignored) { }

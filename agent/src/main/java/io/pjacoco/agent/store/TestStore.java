@@ -218,6 +218,49 @@ public final class TestStore {
         }
     }
 
+    /**
+     * This store is replaced by {@code successor} without being written (the test was retried): the
+     * work still running on its behalf goes on to the successor, which takes it in when it closes or
+     * when that work ends, whichever comes first. This store accepts nothing more.
+     */
+    public void handOverLiveSourcesTo(TestStore successor) {
+        java.util.List<TestStore> sources;
+        synchronized (liveSources) {
+            liveSourcesClosed = true;
+            if (liveSources.isEmpty()) return;
+            sources = new java.util.ArrayList<TestStore>(liveSources);
+            liveSources.clear();
+        }
+        for (TestStore source : sources) successor.attachLiveSource(source);
+    }
+
+    /**
+     * The work of {@code source} ended: if it is still attached, merge {@code snapshot} and count the
+     * batch. Done as one step with respect to {@link #absorbLiveSources()}: a store that is closing at
+     * the same moment either finds the source still attached (and takes its content itself) or waits
+     * for this merge, so what is written next always has the batch. Detaching first and merging
+     * afterwards would leave a gap in which the store is written without it.
+     *
+     * @return false if the store has closed (it already took what the source had recorded) or the
+     *         source is not attached
+     */
+    public boolean completeLiveSource(TestStore source, Map<Long, ClassProbes> snapshot) {
+        synchronized (liveSources) {
+            if (liveSourcesClosed) return false;
+            boolean attached = false;
+            for (int i = 0; i < liveSources.size(); i++) {
+                if (liveSources.get(i) == source) {
+                    liveSources.remove(i);
+                    attached = true;
+                    break;
+                }
+            }
+            if (!attached) return false;
+            mergeFrom(snapshot);
+            sharedBatches.incrementAndGet();
+            return true;
+        }
+    }
     public void recordSharedBatch() { sharedBatches.incrementAndGet(); }
     /** Mixed batches (2+ test keys in one listener call) whose coverage was merged into this store. */
     public int sharedBatches() { return sharedBatches.get(); }
