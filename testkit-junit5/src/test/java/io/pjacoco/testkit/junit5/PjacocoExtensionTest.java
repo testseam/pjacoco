@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtensionContext;
 import org.mockito.Mockito;
@@ -111,6 +112,7 @@ class PjacocoExtensionTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-021: a method marked @CoversScheduled starts with scheduled=true")
     void aMethodMarkedCoversScheduledStartsWithTheScheduledFlag() throws Exception {
         PjacocoExtension ext = new PjacocoExtension();
         ExtensionContext ctx = contextFor(PjacocoExtensionTest.class, "scheduledMethod");
@@ -121,6 +123,7 @@ class PjacocoExtensionTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-021: a marked class covers its methods and its nested classes")
     void aMarkedClassCoversItsMethodsAndItsNestedClasses() throws Exception {
         PjacocoExtension ext = new PjacocoExtension();
         ext.beforeEach(contextFor(ScheduledSuite.class, "plainMethodOfAMarkedClass"));
@@ -130,6 +133,7 @@ class PjacocoExtensionTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-021: an unmarked test starts exactly as before")
     void anUnmarkedTestStartsExactlyAsBefore() throws Exception {
         PjacocoExtension ext = new PjacocoExtension();
         ext.beforeEach(contextFor(PjacocoExtensionTest.class, "sampleMethod"));

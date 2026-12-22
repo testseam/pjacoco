@@ -141,16 +141,20 @@ public final class ScheduleInboundActivator implements InboundActivator {
      * only symptom is that no scheduled run is ever captured. One line per class, at most
      * {@value #MAX_REPORTED} classes.
      */
-    private final class WeaveFailures extends AgentBuilder.Listener.Adapter {
+    final class WeaveFailures extends AgentBuilder.Listener.Adapter {
         private final Set<String> reported = ConcurrentHashMap.newKeySet();
 
         @Override
         public void onError(String typeName, ClassLoader classLoader, JavaModule module, boolean loaded,
                             Throwable throwable) {
-            if (reported.size() >= MAX_REPORTED || !reported.add(typeName)) return;
-            String msg = "schedule weave failed for " + typeName + "; its runs are not captured: " + throwable;
-            if (log != null) log.warn("schedule-weave:" + typeName, msg);
-            else System.err.println("[pjacoco][WARN] " + msg);
+            try {
+                if (reported.size() >= MAX_REPORTED || !reported.add(typeName)) return;
+                String msg = "schedule weave failed for " + typeName + "; its runs are not captured: " + throwable;
+                if (log != null) log.warn("schedule-weave:" + typeName, msg);
+                else System.err.println("[pjacoco][WARN] " + msg);
+            } catch (Throwable ignored) {
+                // runs inside class loading: reporting a failed weave must never become a failure itself
+            }
         }
     }
 

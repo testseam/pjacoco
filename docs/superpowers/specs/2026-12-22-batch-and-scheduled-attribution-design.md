@@ -1,12 +1,13 @@
 # 설계: 배치 리스너 · 스케줄 실행의 테스트별 귀속 (BSA)
 
 - 날짜: 2026-12-22
-- 기준 커밋: `5e1c381` (PR #6 머지, v2.1.0 + PoC 귀속 수정)
+- 기준 커밋: `testseam/pjacoco` main `daf0ffe` (v3.0.0). 처음에는 fork의 `5e1c381`(v2.1.0 + PoC 귀속 수정)
+  위에서 작성·구현했고, 2026-12-22에 v3.0.0 main 위로 rebase했다(11장)
 - 구현 계획: [`../plans/2026-12-22-batch-and-scheduled-attribution.md`](../plans/2026-12-22-batch-and-scheduled-attribution.md)
 - REQ 네임스페이스: `BSA-REQ-0XX`
 - 상태: **개정 2, 구현됨** — 외부 리뷰(Gemini Neon, GPT Terra) 반영. 항목별 처리는 9장
-- 작업 저장소: `baekchangjoon/parallel-per-test-coverage` (사용자 지시). `testseam/pjacoco` v3.0.0으로 옮기는 일은
-  이 사이클 밖이며, 옮길 때 옵션 개수·좌표 전제를 다시 확인해야 한다
+- 작업 저장소: `testseam/pjacoco`. 구현은 `baekchangjoon/parallel-per-test-coverage`에서 했고, rebase하면서
+  옵션 개수·좌표 전제를 다시 확인했다(11장)
 
 ## 1. 배경: 실측으로 확인한 빈틈
 
@@ -58,6 +59,10 @@ README의 "배경 스레드 커버리지가 테스트에 귀속돼야 한다면 
 
 ## 3. 요구사항
 
+수용기준(Given-When-Then)과 추적 매트릭스는 요구사항명세에 있다:
+[`../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md).
+아래 표는 요약이고, 둘이 다르면 요구사항명세가 기준이다.
+
 | ID | 요구사항 | 검증 |
 |---|---|---|
 | BSA-REQ-001 | `testKeyHeader`가 켜져 있으면 Spring Kafka 배치 리스너(`BatchMessageListener` 계열 4종, `List`/`ConsumerRecords` 인자)와 Spring AMQP 배치 리스너(`onMessageBatch(List<Message>[, Channel])`)를 위빙한다 | `MessagingWeaveIT` |
@@ -75,7 +80,7 @@ README의 "배경 스레드 커버리지가 테스트에 귀속돼야 한다면 
 | BSA-REQ-016 | 실행의 종료 처리와 테스트 stop의 병합이 겹쳐도 그 실행은 "실행 중"이나 "색인" 중 정확히 한 곳에서 보인다(빠지지도 두 번 기록되지도 않는다) | `ScheduledRunRecorderTest` |
 | BSA-REQ-017 | 색인 파일은 세그먼트로 돌린다(세그먼트당 125,000줄, 최근 8개 유지). 지워진 범위는 새 세그먼트 첫 줄 `#dropped-before`로 남긴다 | `ScheduledRunRecorderTest` |
 | BSA-REQ-020 | 테스트 종료 경로(제어 평면 stop, `CoverageControl.deactivate`, 종료 훅의 부분 덤프)에서, 스케줄 귀속 대상 테스트는 `[store 시작, 지금]`과 겹치는 스케줄 구간의 모양을 store에 OR 병합한 뒤 flush한다. 실행 중인 스케줄 실행은 현재 스냅샷을 병합한다 | `ScheduledAttributionTest`, 포크 E2E |
-| BSA-REQ-021 | 귀속 대상: 기본(`scheduleAttribution=optin`)은 스스로 표시한 테스트만이다(`start?scheduled=true`, `CoverageControl.claimScheduled(testId)`, 테스트킷 `@CoversScheduled`). `scheduleAttribution=all`이면 명시적으로 stop된 모든 테스트가 대상이다. 종료 훅의 부분 덤프에서는 표시한 테스트와 제어 평면으로 시작한 테스트만 대상이다(traceId store 제외) | `ScheduledAttributionTest`, `ControlEndpointTest` |
+| BSA-REQ-021 | 귀속 대상: 기본(`scheduleAttribution=optin`)은 스스로 표시한 테스트만이다(`start?scheduled=true`, `CoverageControl.claimScheduled(testId)`, 테스트킷 `@CoversScheduled`). `scheduleAttribution=all`이면 명시적으로 stop된 모든 테스트가 대상이다. 종료 훅의 부분 덤프에서는 `optin`이면 표시한 테스트만, `all`이면 표시한 테스트와 제어 평면으로 시작한 테스트만 대상이다(어느 쪽이든 traceId store 제외) | `ScheduledAttributionTest`, `ControlEndpointTest` |
 | BSA-REQ-022 | 스케줄 커버리지를 받은 테스트의 사이드카에 `scheduledRuns`(병합한 구간 수 + probe가 있는 실행 중 실행 수), `scheduledShapes`(병합한 구간의 서로 다른 모양 수), 색인이 잘린 경우 `scheduledRunsTruncated=true`를 기록한다. 0이면 필드를 쓰지 않는다 | `ScheduledAttributionTest` |
 | BSA-REQ-030 | `TraceMergeMain`에 `--test-windows <파일 또는 디렉터리>`와 `--schedule-slack-ms <ms>`(기본 0)를 추가한다. 서비스 디렉터리의 `_scheduled/` 색인을 읽어, 각 테스트 구간과 겹치는 모양 exec를 그 서비스의 `<testId>.exec`에 병합한다. 옵션이 없으면 지금과 같다 | `TraceMergeMainTest`, `ScheduledWindowMergerTest` |
 | BSA-REQ-031 | 리포트 시점 병합은 `testId`와 색인의 exec 이름을 `TestKeys.isSafeExternalKey`로 검사한다. 위반한 줄은 건너뛰고 개수를 경고한다 | `ScheduledWindowMergerTest` |
@@ -155,11 +160,12 @@ Kafka `GenericMessageListener` 하위 타입에서만 잡는다. 레코드 매�
 
 | 대상 타입 | 메서드 | 잡 이름 |
 |---|---|---|
-| `org.springframework.scheduling.support.ScheduledMethodRunnable` | `run()` (무인자) | `getMethod()`의 `<선언 클래스>#<메서드>`. 못 읽으면 `getTarget()`의 클래스 이름, 그것도 없으면 `unknown` |
+| `org.springframework.scheduling.support.ScheduledMethodRunnable` | `run()` (무인자) | `getMethod()`의 `<선언 클래스>#<메서드>`. 못 읽으면 `getTarget()`의 클래스 이름, 그것도 없으면 runnable 자신의 클래스 이름 |
 | `org.quartz.Job`의 하위 타입 중 `execute`를 선언한 클래스(인터페이스·합성 제외, **추상 포함**) | `execute(JobExecutionContext)` (추상·브리지 제외) | `quartz-<JobDetail 키>`, 못 읽으면 실행 객체의 클래스 이름 |
 
 - 타입 매처는 기존 메시징 매처와 같은 틀이다: 인터페이스·합성·JDK·에이전트·JaCoCo·ASM 제외 +
-  `declaresMethod(named("execute"))` + `failSafe(hasSuperType(named("org.quartz.Job")))`. 추상 클래스를
+  `declaresMethod(named("execute"))` + `HasSuperTypeNamed("org.quartz.Job")`(상위 타입의 이름을 먼저 보고,
+  해석할 수 없는 상위 타입은 건너뛴다. 10장의 결함 수정으로 `failSafe(hasSuperType(..))`에서 바꿨다). 추상 클래스를
   빼지 않는다. `QuartzJobBean`은 추상 클래스이고 `execute`를 `final`로 선언하므로, 빼면 그 하위 잡이
   하나도 잡히지 않는다.
 - advice는 `ScheduleAdvice.Spring`과 `ScheduleAdvice.Quartz` 두 내부 클래스로 나눈다(ByteBuddy는 advice
@@ -170,7 +176,8 @@ Kafka `GenericMessageListener` 하위 타입에서만 잡는다. 레코드 매�
 
 1. CGLIB 접미사(`$$SpringCGLIB$$…`, `$$EnhancerBySpringCGLIB$$…` 등)를 뗀다.
 2. `[A-Za-z0-9._$#-]` 밖의 문자와, 다른 `.` 바로 뒤의 `.`, 맨 앞의 `.`을 `_`로 바꾼다.
-3. 앞 80자 + `-` + 원래 이름(UTF-8)의 SHA-1 앞 8자리.
+3. 앞 80자 + `-` + 1단계를 거친 이름(공백을 다듬고 프록시 접미사를 뗀 이름, UTF-8)의 SHA-1 앞 8자리. 프록시
+   접미사는 실행마다 달라질 수 있어서, 떼기 전의 이름을 해시하면 같은 잡의 stem이 실행마다 달라진다.
 
 손실 변환(치환·절단)으로 서로 다른 잡이 같은 stem이 되지 않게 원래 이름의 해시를 붙인다. exec 이름은
 `<stem>-<shape 12자리>`이고 최대 102바이트다.
@@ -248,8 +255,8 @@ close():                                                      // 종료 훅
   누적기에 OR한다(copy-on-write: 새 맵을 만들어 참조를 바꾼다). 그 실행의 구간은 `overflow-<jvm>`를
   가리킨다. overflow 파일은 변경이 있을 때 주기 flush에서 다시 쓴다. 파일 이름에 JVM 토큰이 들어가므로
   출력 디렉터리를 같이 쓰는 다른 JVM과 겹치지 않는다. 잡 수와 무관하게 overflow는 JVM당 파일 하나다.
-- **저장 실패 복구 (BSA-REQ-013):** "관측한 모양"과 "저장에 성공한 모양"을 구분한다. 저장 안 된 모양은
-  매 `end` 뒤, 주기 flush, `close()`에서 다시 쓴다. 끝내 실패하면 종료 때 경고한다.
+- **저장 실패 복구 (BSA-REQ-013):** "관측한 모양"과 "저장에 성공한 모양"을 구분한다. 새 모양은 그
+  실행의 `end` 뒤에 한 번 쓰고, 그때 저장하지 못한 모양은 주기 flush와 `close()`에서 다시 쓴다. 끝내 실패하면 종료 때 경고한다.
 - **모양 exec의 내용:** 세션 id는 exec 이름, 시각은 그 모양을 처음 본 실행의 시작·끝이다. 같은 내용의
   파일을 여러 JVM이 써도 원자적 이동이라 결과가 같다. 사이드카 JSON은 쓰지 않는다.
 
@@ -316,7 +323,8 @@ close():                                                      // 종료 훅
   - `InProcessBridge.claimScheduled(testId)`: 메서드 조회를 **별도의 try/catch**로 한다. 구버전
     에이전트에서 조회가 실패해도 `isReady`/`activate`/`deactivate` 핸들은 살아 있다(BSA-REQ-042).
 - `testkit-junit5`
-  - `@CoversScheduled`(클래스·메서드). 메서드 → 클래스 순으로 찾는다.
+  - `@CoversScheduled`(클래스·메서드, `@Inherited`). 메서드 → 클래스 → 그 클래스를 감싼 바깥 클래스 순으로
+    찾는다. 그래서 표시한 클래스의 `@Nested` 테스트와 하위 클래스의 테스트도 대상이다.
   - `PjacocoExtension`: 표시가 있으면 `start(…, true)`.
   - `PjacocoInProcessExtension`: `activate` 뒤에 `claimScheduled`. 인-프로세스 경로는 에이전트 안 귀속을
     쓰므로 창 파일을 쓰지 않는다.
@@ -461,7 +469,7 @@ approved_with_conditions 1건이었다.
 | C2 모양 exec 첫 쓰기 실패 복구 | 반영 | 4.3.2, BSA-REQ-013 |
 | C3 Gradle·Maven 플러그인에 옵션 추가 | **기각** | 두 플러그인은 지금도 고급 옵션(`testKeyHeader` 등)을 다루지 않는다. 이번 옵션만 넣으면 일관되지 않는다(4.5) |
 | C4 색인 줄 상한 도달 뒤 조용한 누락 | 반영 | 4.3.1 세그먼트, BSA-REQ-017, 4.4.2 경고 |
-| testseam/pjacoco main으로 rebase | **이번에 하지 않음** | 사용자가 이 저장소에서 작업하라고 지시했다. 옮길 때 전제를 다시 확인한다(문서 머리말) |
+| testseam/pjacoco main으로 rebase | 반영 (2026-12-22) | 개정 2 시점에는 하지 않았고, 구현이 끝난 뒤 v3.0.0 main 위로 옮겼다(11장) |
 
 ## 10. 실제 앱 검증 (2026-12-22)
 
@@ -504,6 +512,7 @@ Spring Batch 샘플에서 따로 확인된 것:
   `ScheduledMethodRunnable` 변환이 `NoSuchTypeException`으로 실패했고, 기본 리스너가 없어 조용히 넘어갔다.
 - 수정 (`ScheduleInboundActivator`):
   - `MethodGraph.Compiler.ForDeclaredMethods`로 선언된 메서드만 본다(advice를 붙이는 데 충분하다).
+  - `TypeValidation.DISABLED`: 변환한 타입을 Byte Buddy가 다시 검증하면서 상위 타입을 해석하지 않게 한다.
   - Quartz 타입 매처를 `failSafe(hasSuperType(..))`에서 `HasSuperTypeNamed`로 바꿨다. 이름을 먼저 보고,
     해석할 수 없는 상위 타입은 건너뛴다(그런 인터페이스가 `Job`보다 앞에 있으면 전체가 불일치로 끝났다).
   - 변환 실패를 클래스당 한 번 경고한다(최대 20개).
@@ -517,3 +526,33 @@ Spring Batch 샘플에서 따로 확인된 것:
 **저장소 조사 결과.** `tainted-spring-*`와 `backend-samples`의 본 코드에는 `@Scheduled`, Quartz, Kafka 배치
 리스너가 없다(`order-service`의 `BatchEventConsumer`는 목록 페이로드를 받는 레코드 리스너다). 그래서
 잡을 로컬에서 추가했다. Postgres·Kafka가 필요한 서비스는 Docker가 없는 환경이라 띄우지 못했다.
+
+## 11. v3.0.0 main으로 rebase, 스펙 준수 리뷰 (2026-12-22)
+
+**rebase.** 구현 13커밋을 fork의 `5e1c381`에서 `testseam/pjacoco` main `daf0ffe`(v3.0.0) 위로 옮겼다. 충돌은
+없었다. 머리말이 요구한 전제를 다시 확인했다.
+
+- 옵션 개수: main의 `KNOWN_KEYS`는 26개이고 이 사이클이 3개를 더해 29개다. 전제 그대로다.
+- 좌표: v3.0.0은 Maven 좌표만 `dev.testseam.pjacoco`로 옮겼고 Java 패키지는 `io.pjacoco`다. 새 코드와 문서에
+  옛 groupId나 버전 문자열은 없다.
+- 회귀 명령(8장)의 Gradle 태스크는 main에 모두 있다. main에 새로 생긴 `:legacy-relocation:check`도 함께 돌렸다.
+
+**스펙 준수 리뷰.** 구현을 3장·4장과 계획에 대조했다. 판정은 조건부 적합이고 치명 결함은 없었다.
+
+| 항목 | 처리 | 반영 위치 / 기각 근거 |
+|---|---|---|
+| F1 rebase 뒤 낡은 문서 전제 | 반영 | 머리말, 9장 마지막 행, 계획 머리말 |
+| F2 인-프로세스 JUnit 5 경로의 claim 호출이 검증되지 않음 | 반영 | `PjacocoInProcessScheduledClaimTest`(호출 순서와 표시하지 않은 테스트) |
+| F3 "위빙 실패는 경고 후 계속"을 단언하는 테스트가 없음 | 반영 | `ScheduleWeaveFailuresTest`. 쓰면서 결함 하나를 찾았다: 보고 코드가 예외를 던질 수 있었다(클래스 이름이 null). 보고 전체를 try/catch로 감쌌다 |
+| F4 BSA-REQ-016 경합 테스트가 임계 구역 분리를 잡지 못함 | **기각** | 두 동작을 한 임계 구역에 두는 것은 코드 구조로 보장한다. 반복 경쟁 테스트는 실패를 확률로만 잡아 불안정한 테스트가 된다 |
+| F5 운영 상수가 테스트로 고정되지 않음 | 반영 | `ScheduledRunRecorderTest#documentedLimits` |
+| F6 Spring 잡 이름의 마지막 fallback | 문서를 코드에 맞춤 | 4.3 위빙 표 |
+| F7 stem 해시의 입력 | 문서를 코드에 맞춤 | 4.3 `ScheduleNames` 3단계 |
+| F8 `begin()`의 검사 순서 | 반영 | `closed`를 가장 먼저 본다. `ScheduledRunRecorderTest#afterCloseNothingIsTouched` |
+| F9 설계 문서 안의 불일치 4건 | 반영 | 4.3(Quartz 매처), 4.3.2(재시도 시점), 10장(수정 목록), 계획의 위험 표 |
+| F10 AMQP 배치 타입을 타입 목록에 추가하지 않음 | 문서를 코드에 맞춤 | 두 타입은 `MessageListener`를 상속하므로 기존 타입 목록으로 잡힌다(`MessagingWeaveIT`가 이 경로를 탄다). 계획 과제 4 |
+| F11 REQ 표시 이름 누락 | 반영 | `InProcessBridgeTest`, `TraceMergeMainTest`, `ControlEndpointTest`, `CoverageControlTest`, `PjacocoExtensionTest` |
+| F12 표시를 바깥 클래스까지 찾는 동작이 문서에 없음, 창 파일 이름을 클래스 로드 때 계산 | 반영 | 4.4.3, README. 파일 이름은 첫 창 기록 때 계산한다 |
+| F13 README에 overflow 파일·모양 상한·JUnit 4 안내가 없음 | 반영 | README(ko/en) |
+| F14 요구사항이 설계 3장의 표로만 있음, BSA-REQ-021 문구 | 반영 | 요구사항명세를 따로 만들었다([`../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md)). 3장의 문구도 고쳤다 |
+

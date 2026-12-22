@@ -150,7 +150,8 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
     private final LinkedHashSet<Interval> dirty = new LinkedHashSet<Interval>();
     /** Largest end of an interval evicted from memory; a test starting at or before it may miss runs. */
     private long truncatedBefore;
-    private boolean closed;
+    /** Written under the monitor; volatile so {@link #begin} can read it before it touches anything. */
+    private volatile boolean closed;
 
     // ---- guarded by ioLock ----
     private final Object ioLock = new Object();
@@ -201,7 +202,7 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
      */
     public Run begin(String jobName) {
         try {
-            if (CoverageContext.isPinned()) return null;
+            if (closed || CoverageContext.isPinned()) return null;
             TestStore previous = CoverageContext.get();
             if (previous != null) {
                 if (!"trace".equals(previous.keySource())) return null;

@@ -44,9 +44,15 @@ public final class Pjacoco {
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> SCHEDULED_STARTS =
             new java.util.concurrent.ConcurrentHashMap<String, Long>();
     private static final Object WINDOWS_LOCK = new Object();
-    /** One file per JVM, so forked test JVMs writing to the same directory never share a file. */
-    private static final String WINDOWS_FILE = "windows-" + pid() + "-"
-            + String.format("%08x", Integer.valueOf(new java.util.Random().nextInt())) + ".tsv";
+    /**
+     * One file per JVM, so forked test JVMs writing to the same directory never share a file. Held
+     * in a nested class so the name (and the management classes it needs) is resolved by the first
+     * window that is written, not by every test JVM that loads this class.
+     */
+    private static final class WindowsFile {
+        static final String NAME = "windows-" + pid() + "-"
+                + String.format("%08x", Integer.valueOf(new java.util.Random().nextInt())) + ".tsv";
+    }
 
     private static final int CONNECT_TIMEOUT_MS = 2000;
     private static final int READ_TIMEOUT_MS = 3000;
@@ -189,7 +195,7 @@ public final class Pjacoco {
             synchronized (WINDOWS_LOCK) {
                 java.nio.file.Path directory = java.nio.file.Paths.get(dir.trim());
                 java.nio.file.Files.createDirectories(directory);
-                java.nio.file.Files.write(directory.resolve(WINDOWS_FILE), line,
+                java.nio.file.Files.write(directory.resolve(WindowsFile.NAME), line,
                         java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
             }
         } catch (Throwable ignored) {

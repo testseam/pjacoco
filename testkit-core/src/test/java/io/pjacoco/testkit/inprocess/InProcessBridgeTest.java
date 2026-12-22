@@ -3,6 +3,7 @@ package io.pjacoco.testkit.inprocess;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class InProcessBridgeTest {
@@ -44,6 +45,7 @@ class InProcessBridgeTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-042: an agent without claimScheduled keeps isReady/activate/deactivate")
     void anOlderAgentWithoutClaimScheduledKeepsItsContractMethods() throws Exception {
         java.lang.reflect.Method[] handles = InProcessBridge.bind(OlderControl.class);
         org.junit.jupiter.api.Assertions.assertNotNull(handles[0], "isReady");
@@ -53,6 +55,7 @@ class InProcessBridgeTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-042: a current agent also exposes claimScheduled")
     void aCurrentAgentExposesClaimScheduled() throws Exception {
         java.lang.reflect.Method[] handles = InProcessBridge.bind(CurrentControl.class);
         handles[3].invoke(null, "com.x.T#m");
@@ -60,12 +63,14 @@ class InProcessBridgeTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-042: a missing contract method still disables the bridge")
     void aMissingContractMethodStillDisablesTheBridge() {
         org.junit.jupiter.api.Assertions.assertThrows(NoSuchMethodException.class,
                 () -> InProcessBridge.bind(BrokenControl.class));
     }
 
     @Test
+    @DisplayName("BSA-REQ-042: claimScheduled is a no-op and never throws without an agent")
     void claimScheduledIsANoOpAndNeverThrowsWhenAbsent() {
         assertDoesNotThrow(() -> InProcessBridge.claimScheduled("com.x.T#m"));
     }

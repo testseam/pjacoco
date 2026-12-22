@@ -378,7 +378,7 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
 받습니다. 표시하지 않은 테스트는 지금과 똑같습니다.
 
 ```java
-@CoversScheduled                       // testkit-junit5. 클래스에 붙이면 그 클래스의 모든 테스트
+@CoversScheduled                       // testkit-junit5. 클래스에 붙이면 그 클래스의 모든 테스트(@Nested, 하위 클래스 포함)
 @Test
 void 만료된_주문은_야간_잡이_취소한다() {
     createExpiredOrder();
@@ -387,7 +387,9 @@ void 만료된_주문은_야간_잡이_취소한다() {
 ```
 
 테스트킷 없이 쓰는 경우에는 `POST /__coverage__/test/start?testId=…&scheduled=true`(블랙박스) 또는
-`CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다.
+`CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다. JUnit 4에는 표시용
+애너테이션이 없습니다. 테스트킷 코어의 `Pjacoco.start(testId, shardId, true)`를 직접 부르거나
+`scheduleAttribution=all`을 씁니다.
 
 **남는 파일.** 스케줄 실행은 같은 일을 반복하므로 실행마다가 아니라 **커버리지 모양마다** exec 하나를
 씁니다(예: "할 일 없음" 틱과 "일한" 틱). 언제 어느 모양이 실행됐는지는 색인에 남습니다.
@@ -396,7 +398,11 @@ void 만료된_주문은_야간_잡이_취소한다() {
 coverage/_scheduled/
   com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <잡>-<모양>.exec
   runs-<pid>-<nonce>-000000.tsv                                   # 시작<TAB>끝<TAB>exec 이름
+  overflow-<pid>-<nonce>.exec                                     # 모양이 JVM당 1,024개를 넘었을 때만
 ```
+
+모양이 JVM당 1,024개를 넘으면 새 모양은 따로 쓰지 않고 `overflow-…exec` 하나에 합칩니다. 그 뒤의 실행을
+받는 테스트는 실제보다 넓은 커버리지를 받을 수 있고, 요약의 `scheduledShapeOverflow`가 올라갑니다.
 
 **합쳐지는 시점.**
 
@@ -530,6 +536,7 @@ coverage/
   _diagnostics/_startup-<pid>-<nonce>.exec … # unattributedExec=true일 때만: 귀속되지 않은 probe의 진단용 exec
   _scheduled/<잡>-<모양>.exec           # scheduleCapture=true일 때만: 스케줄 실행의 커버리지(모양당 파일 하나)
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # 그 모양이 언제 실행됐는지: 시작<TAB>끝<TAB>exec 이름
+  _scheduled/overflow-<pid>-<nonce>.exec  # 모양이 JVM당 1,024개를 넘었을 때만: 넘친 모양을 합친 exec
   manifest.json  # 전역 헤더: schemaVersion·jacocoVersion·commitSha·precision (premain 1회)
 ```
 

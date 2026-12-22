@@ -175,6 +175,30 @@ class ScheduledRunRecorderTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-011: after close a run is not captured and the thread's tracer store is left alone")
+    void afterCloseNothingIsTouched() {
+        TestStore trace = registry.forCoverageKey("trace-9", "trace");
+        CoverageContext.set(trace);
+        ScheduledRunRecorder r = recorder();
+        r.close();
+
+        assertNull(r.begin(JOB));
+
+        assertSame(trace, registry.peek("trace-9"), "an empty tracer store is discarded only by a run that takes over");
+        assertSame(trace, CoverageContext.get());
+        assertEquals(0, r.inFlightCount());
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-014/015/017: the limits the documentation promises")
+    void documentedLimits() {
+        assertEquals(1024, ScheduledRunRecorder.MAX_SHAPES, "shapes per JVM before overflow");
+        assertEquals(65536, ScheduledRunRecorder.MAX_INTERVALS, "intervals kept in memory");
+        assertEquals(125000, ScheduledRunRecorder.SEGMENT_LINES, "lines per index segment");
+        assertEquals(8, ScheduledRunRecorder.MAX_SEGMENTS, "index segments kept (1,000,000 lines)");
+    }
+
+    @Test
     @DisplayName("BSA-REQ-011: a request's tracer store (another key source too) is not taken over")
     void aRequestTraceStoreIsNotTakenOver() {
         TestStore request = registry.forCoverageKey("trace-3", "otel");

@@ -11,6 +11,7 @@ import java.util.Properties;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataWriter;
 import org.jacoco.core.data.SessionInfo;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -101,6 +102,7 @@ class TraceMergeMainTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: --test-windows merges the scheduled runs of a window into the test exec")
     void testWindowsMergeScheduledRunsIntoTheTestExec(@TempDir Path tmp) throws Exception {
         Path shared = tmp.resolve("shared");
         Path svcDir = shared.resolve("svc");
@@ -128,6 +130,7 @@ class TraceMergeMainTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: without --test-windows the output is what it was")
     void withoutTestWindowsScheduledRunsAreLeftAlone(@TempDir Path tmp) throws Exception {
         Path svcDir = tmp.resolve("svc");
         writeExec(svcDir, "traceXYZ", 1L, "com/x/T");
@@ -143,6 +146,7 @@ class TraceMergeMainTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: --schedule-slack-ms widens the window")
     void scheduleSlackWidensTheWindowInServiceDirMode(@TempDir Path tmp) throws Exception {
         Path svcDir = tmp.resolve("svc");
         writeExec(svcDir, "traceXYZ", 1L, "com/x/T");
@@ -162,6 +166,7 @@ class TraceMergeMainTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: bad schedule arguments are rejected")
     void badScheduleArgumentsAreRejected(@TempDir Path tmp) throws Exception {
         Path svcDir = tmp.resolve("svc");
         Files.createDirectories(svcDir);

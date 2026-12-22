@@ -314,7 +314,7 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
 scheduled work take it. An unmarked test behaves exactly as before.
 
 ```java
-@CoversScheduled                       // testkit-junit5; on a class it covers every test of the class
+@CoversScheduled                       // testkit-junit5; on a class it covers every test of the class (@Nested and subclasses too)
 @Test
 void expiredOrdersAreCancelledByTheNightlyJob() {
     createExpiredOrder();
@@ -323,7 +323,9 @@ void expiredOrdersAreCancelledByTheNightlyJob() {
 ```
 
 Without the testkit, mark the test with `POST /__coverage__/test/start?testId=…&scheduled=true` (black box)
-or `CoverageControl.claimScheduled(testId)` (in-process, after `activate`).
+or `CoverageControl.claimScheduled(testId)` (in-process, after `activate`). JUnit 4 has no marker
+annotation: call `Pjacoco.start(testId, shardId, true)` of the testkit core yourself, or use
+`scheduleAttribution=all`.
 
 **What is written.** A scheduled job repeats the same work, so one exec is written per **coverage shape**,
 not per execution (for example an idle tick and a tick that did work). An index records when each shape ran.
@@ -332,7 +334,12 @@ not per execution (for example an idle tick and a tick that did work). An index 
 coverage/_scheduled/
   com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <job>-<shape>.exec
   runs-<pid>-<nonce>-000000.tsv                                   # start<TAB>end<TAB>exec name
+  overflow-<pid>-<nonce>.exec                                     # only past 1,024 shapes in a JVM
 ```
+
+Past 1,024 shapes in a JVM a new shape is not written on its own but merged into the single
+`overflow-…exec`. A test that takes a later execution can then get wider coverage than the execution really
+had, and `scheduledShapeOverflow` in the summary goes up.
 
 **When it is merged.**
 
@@ -461,6 +468,7 @@ coverage/
   _diagnostics/_startup-<pid>-<nonce>.exec … # only with unattributedExec=true: diagnostic execs for probes no test received
   _scheduled/<job>-<shape>.exec           # only with scheduleCapture=true: coverage of scheduled executions, one file per shape
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # when each shape ran: start<TAB>end<TAB>exec name
+  _scheduled/overflow-<pid>-<nonce>.exec  # only past 1,024 shapes in a JVM: the shapes beyond the limit, merged
   manifest.json  # global header: schemaVersion, jacocoVersion, commitSha, precision (once, at premain)
 ```
 

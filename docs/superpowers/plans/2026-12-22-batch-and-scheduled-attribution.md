@@ -1,7 +1,8 @@
 # 구현 계획: 배치 리스너 · 스케줄 실행의 테스트별 귀속 (BSA)
 
 - 설계: [`../specs/2026-12-22-batch-and-scheduled-attribution-design.md`](../specs/2026-12-22-batch-and-scheduled-attribution-design.md)
-- 기준 커밋: `5e1c381`
+- 요구사항명세: [`../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md)
+- 기준 커밋: `testseam/pjacoco` main `daf0ffe` (v3.0.0). fork의 `5e1c381` 위에서 구현한 뒤 rebase했다(설계 11장)
 - 상태: **개정 2, 구현됨** — 외부 리뷰 반영(설계 9장의 표가 항목별 처리 기록이다)
 
 **목표:** 메시지에 심은 id로 가르는 방식을 배치 리스너까지 넓히고, 스케줄 실행의 커버리지를 따로 남겨
@@ -111,7 +112,8 @@
   `agent/src/integrationTest/java/io/pjacoco/agent/it/MessagingWeaveIT.java`
 
 **내용**
-- AMQP 배치 타입 2개를 타입 목록에 추가하고 `declaresMethod`를 `onMessage` 또는 `onMessageBatch`로 넓힌다.
+- `declaresMethod`를 `onMessage` 또는 `onMessageBatch`로 넓힌다. AMQP 배치 타입 2개는 `MessageListener`를
+  상속하므로 타입 목록에는 넣지 않고(기존 목록으로 잡힌다), 메서드 매처의 선언 타입 목록에만 둔다.
 - 배치 메서드 매처: Kafka `GenericMessageListener` 하위 타입의 `onMessage`(첫 인자 `List` 또는
   `ConsumerRecords`), AMQP 배치 타입의 `onMessageBatch`(첫 인자 `List`). 추상·브리지 제외.
 
@@ -301,7 +303,7 @@ public void close()
 | 위험 | 대응 |
 |---|---|
 | 배치 리스너 이중 위빙 | 첫 인자 타입으로 배타적으로 나눔. `MessagingWeaveIT`의 기존 케이스가 회귀 검증 |
-| 스케줄 advice가 Spring 6.1+ 구조와 맞지 않음 | 메서드 이름·무인자만 의존. 실행 확인은 Spring 5.3뿐이므로 README 한계에 적음 |
+| 스케줄 advice가 Spring 6.1+ 구조와 맞지 않음 | 메서드 이름·무인자만 의존. 통합 테스트는 Spring 5.3, 실제 앱 확인은 6.1·7.0·7.1(설계 10장). 확인하지 않은 6.2는 README 한계에 적음 |
 | 종료 훅 순서로 색인 마지막 줄 유실 | 과제 8에서 순서를 고정하고 E2E가 자식 JVM 종료 후 색인을 읽어 확인 |
 | 넘겨받은 trace store를 버리다 다른 스레드의 probe 유실 | 비어 있고 맵의 값이 그 객체일 때만, 진입 시점에만 버림 |
 | `KNOWN_KEYS` 고정 테스트 | 과제 5에서 29로 다시 고정하고 주석에 이 문서를 적음 |

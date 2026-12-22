@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -65,6 +66,7 @@ class ControlEndpointTest {
 
     // BSA-REQ-021: start?scheduled=true marks the test as taking scheduled-run coverage
     @Test
+    @DisplayName("BSA-REQ-021: start?scheduled=true claims scheduled coverage for the test")
     void startWithScheduledFlagClaimsScheduledCoverage() throws Exception {
         assertEquals(200, post("/__coverage__/test/start?testId=Sched&scheduled=true"));
         assertEquals(200, post("/__coverage__/test/start?testId=Plain"));
