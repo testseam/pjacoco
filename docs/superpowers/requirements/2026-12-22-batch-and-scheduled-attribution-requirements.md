@@ -632,9 +632,12 @@ Coverage: 24/24 green (100%) — 대상: Must 24건. Should/Could/Won't 없음, 
 - 명령: `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:e2eJakartaTest :agent:e2eCondyTest
   :agent:otelWeaveE2e :testkit-core:test :testkit-junit4:test :testkit-junit5:test :testkit-restassured:test
   :legacy-relocation:check -PcondyRelease=11`.
-- `ScheduledRunOtelE2E`는 건너뛰지 않고 실제로 돌아 통과했다. 이 테스트는 OpenTelemetry javaagent jar가
-  `agent/build/otel-agent/opentelemetry-javaagent.jar`에 있어야 돌고, 없으면 건너뛴다. CI 기본 작업에는 들어
-  있지 않다(기존 `OtelWeaveE2E`와 같은 방식). 그래서 020-6은 CI가 아니라 로컬 실행으로 확인한 상태다.
+- `ScheduledRunOtelE2E`는 건너뛰지 않고 실제로 돌아 통과했다. `:agent:otelWeaveE2e`는 OpenTelemetry
+  javaagent를 의존성으로 받아 `agent/build/otel-agent/`에 두고 돈다(기본 2.11.0, `-PotelAgentVersion=`으로
+  바꾼다). CI의 `gradle` 작업(JDK 11·17·21)이 이 태스크를 함께 돌리므로 020-6은 CI에서도 확인된다. 로컬에서는
+  JDK 11·17·21과 OpenTelemetry javaagent 2.11.0, JDK 17과 2.34.0으로 돌렸다.
+- Java 8: main 소스를 `javac --release 8`로 컴파일했고, 실제 JDK 8(Corretto 1.8.0_382)을 테스트 JVM으로 삼아
+  `BatchAndScheduleForkedE2E` 3건을 돌렸다(자식 JVM도 JDK 8).
 - 테스트 수와 이 브랜치에서 돌리지 못한 것은 PR 본문에 적는다.
 
 ## 요구사항으로 올리지 않은 것
