@@ -122,6 +122,25 @@ class MessagingBatchAdviceTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-003: a test whose store was replaced during a shared batch gets the batch in its current store")
+    void aStoreReplacedDuringASharedBatchIsNotMergedIntoTheDeadOne() {
+        registry.start("A", null, null);
+        registry.start("B", null, null);
+        TestStore firstAttempt = registry.peek("A");
+
+        Object[] state = MessagingAdvice.activateBatch(Arrays.asList(rec("A"), rec("B")));
+        probe(1);
+        registry.start("A", null, null);                 // the test is retried while the batch is still running
+        TestStore current = registry.peek("A");
+        assertNotSame(firstAttempt, current);
+        MessagingAdvice.deactivateBatch(state);
+
+        assertTrue(hit(current, 1), "the store the registry will flush for A");
+        assertEquals(1, current.sharedBatches());
+        assertTrue(hit(registry.peek("B"), 1));
+    }
+
+    @Test
     @DisplayName("BSA-REQ-004: a batch without the header leaves the consumer thread alone")
     void batchWithoutHeaderChangesNothing() {
         TestStore before = new TestStore("consumer", 0L, null);
@@ -280,5 +299,28 @@ class MessagingBatchAdviceTest {
         MessagingAdvice.testKeyHeader = null;
         assertNull(MessagingAdvice.activateBatch(Arrays.asList(rec("A"))));
         assertNull(CoverageContext.get());
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-041: a batch that cannot be read never throws into the listener")
+    void aBatchThatCannotBeReadIsLeftAlone() {
+        registry.start("T1", null, null);
+        Iterable<Object> broken = new Iterable<Object>() {
+            public java.util.Iterator<Object> iterator() {
+                throw new IllegalStateException("the consumer was closed");
+            }
+        };
+        java.util.List<Object> halfBroken = new java.util.ArrayList<Object>();
+        halfBroken.add(rec("T1"));
+        halfBroken.add(new Object() {
+            @SuppressWarnings("unused")
+            public Object headers() { throw new IllegalStateException("record gone"); }
+        });
+
+        Object[] first = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> MessagingAdvice.activateBatch(broken));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> MessagingAdvice.deactivateBatch(first));
+        Object[] second = org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> MessagingAdvice.activateBatch(halfBroken));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> MessagingAdvice.deactivateBatch(second));
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(() -> MessagingAdvice.deactivateBatch(new Object[0]));
     }
 }

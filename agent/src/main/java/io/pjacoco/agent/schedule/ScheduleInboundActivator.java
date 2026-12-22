@@ -143,12 +143,14 @@ public final class ScheduleInboundActivator implements InboundActivator {
      */
     final class WeaveFailures extends AgentBuilder.Listener.Adapter {
         private final Set<String> reported = ConcurrentHashMap.newKeySet();
+        private final java.util.concurrent.atomic.AtomicInteger count = new java.util.concurrent.atomic.AtomicInteger();
 
         @Override
         public void onError(String typeName, ClassLoader classLoader, JavaModule module, boolean loaded,
                             Throwable throwable) {
             try {
-                if (reported.size() >= MAX_REPORTED || !reported.add(typeName)) return;
+                if (count.get() >= MAX_REPORTED || !reported.add(typeName)) return;
+                if (count.incrementAndGet() > MAX_REPORTED) return;    // lost the race for the last slot
                 String msg = "schedule weave failed for " + typeName + "; its runs are not captured: " + throwable;
                 if (log != null) log.warn("schedule-weave:" + typeName, msg);
                 else System.err.println("[pjacoco][WARN] " + msg);

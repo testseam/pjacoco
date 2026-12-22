@@ -32,7 +32,7 @@
 
 ### 과제 1: `TestStore` 병합 · 진행 중 출처 · 귀속 표시 필드
 
-**REQ:** BSA-REQ-003, 005, 020, 022
+**REQ-IDs:** BSA-REQ-003, 005, 020, 022
 
 **파일**
 - 수정: `agent/src/main/java/io/pjacoco/agent/store/TestStore.java`
@@ -54,7 +54,7 @@
 
 ### 과제 2: 메트릭과 사이드카 필드
 
-**REQ:** BSA-REQ-003, 015, 022
+**REQ-IDs:** BSA-REQ-003, 015, 022
 
 **파일**
 - 수정: `agent/src/main/java/io/pjacoco/agent/observability/Metrics.java`,
@@ -77,7 +77,7 @@
 
 ### 과제 3: 배치 결정 로직 `MessagingAdvice.activateBatch`
 
-**REQ:** BSA-REQ-002, 003, 004, 005, 006
+**REQ-IDs:** BSA-REQ-002, 003, 004, 005, 006
 
 **파일**
 - 수정: `agent/src/main/java/io/pjacoco/agent/inbound/messaging/MessagingAdvice.java`
@@ -104,7 +104,7 @@
 
 ### 과제 4: 배치 리스너 위빙
 
-**REQ:** BSA-REQ-001
+**REQ-IDs:** BSA-REQ-001
 
 **파일**
 - 수정: `agent/src/main/java/io/pjacoco/agent/inbound/messaging/MessagingInboundActivator.java`
@@ -114,7 +114,7 @@
 **내용**
 - `declaresMethod`를 `onMessage` 또는 `onMessageBatch`로 넓힌다. AMQP 배치 타입 2개는 `MessageListener`를
   상속하므로 타입 목록에는 넣지 않고(기존 목록으로 잡힌다), 메서드 매처의 선언 타입 목록에만 둔다.
-- 배치 메서드 매처: Kafka `GenericMessageListener` 하위 타입의 `onMessage`(첫 인자 `List` 또는
+- 배치 메서드 매처: Kafka `BatchMessageListener` 하위 타입의 `onMessage`(첫 인자 `List` 또는
   `ConsumerRecords`), AMQP 배치 타입의 `onMessageBatch`(첫 인자 `List`). 추상·브리지 제외.
 
 **테스트** (실제 라이브러리 타입 구현 픽스처)
@@ -124,7 +124,7 @@
 
 ### 과제 5: 에이전트 옵션
 
-**REQ:** BSA-REQ-010, 014, 021
+**REQ-IDs:** BSA-REQ-010, 014, 021
 
 **파일**
 - 수정: `agent/src/main/java/io/pjacoco/agent/AgentOptions.java`,
@@ -137,7 +137,7 @@
 
 ### 과제 6: 스케줄 캡처 `ScheduledRunRecorder`
 
-**REQ:** BSA-REQ-011 ~ 017, 041
+**REQ-IDs:** BSA-REQ-011, 012, 013, 014, 015, 016, 017, 018, 041
 
 **파일 (추가)**
 - `agent/src/main/java/io/pjacoco/agent/schedule/ScheduleNames.java`
@@ -182,7 +182,7 @@ public void close()
 
 ### 과제 7: 에이전트 안 귀속
 
-**REQ:** BSA-REQ-020, 021, 022
+**REQ-IDs:** BSA-REQ-020, 021, 022
 
 **파일**
 - 추가: `agent/src/main/java/io/pjacoco/agent/schedule/ScheduleAttribution.java`
@@ -206,7 +206,7 @@ public void close()
 
 ### 과제 8: 스케줄 진입점 위빙과 부트스트랩 연결
 
-**REQ:** BSA-REQ-010, 011, 041
+**REQ-IDs:** BSA-REQ-010, 011, 041
 
 **파일**
 - 추가: `agent/src/main/java/io/pjacoco/agent/schedule/ScheduleAdvice.java`(내부 클래스 `Spring`, `Quartz`),
@@ -226,7 +226,7 @@ public void close()
 
 ### 과제 9: 리포트 시점 귀속
 
-**REQ:** BSA-REQ-030, 031
+**REQ-IDs:** BSA-REQ-030, 031
 
 **파일**
 - 추가: `agent/src/main/java/io/pjacoco/agent/output/ScheduledWindowMerger.java`
@@ -244,7 +244,7 @@ public void close()
 
 ### 과제 10: 테스트킷
 
-**REQ:** BSA-REQ-021, 032, 042
+**REQ-IDs:** BSA-REQ-021, 032, 042
 
 **파일**
 - 수정: `testkit-core/src/main/java/io/pjacoco/testkit/Pjacoco.java`,
@@ -261,7 +261,7 @@ public void close()
 
 ### 과제 11: 포크 E2E
 
-**REQ:** BSA-REQ-002, 003, 020 (실제 shaded jar)
+**REQ-IDs:** BSA-REQ-002, 003, 020, 021, 030, 032, 040 (실제 shaded jar)
 
 **파일 (추가)**
 - `agent/src/integrationTest/java/sample/schedule/BsaChild.java`
@@ -275,6 +275,25 @@ public void close()
 - Kafka 배치, 키 A·B: 양쪽 exec에 있고 사이드카에 `sharedBatches`.
 - `_scheduled/`에 모양 exec와 색인이 있고, 최상위에는 스케줄 exec가 없다.
 - 같은 자식을 `scheduleCapture` 없이 돌리면 스케줄 단언이 실패하는 것을 한 번 확인한다.
+- 옵션 없이 돌린 자식에서는 `_scheduled/`가 없고 어느 테스트에도 스케줄·배치 커버리지가 없다(BSA-REQ-040).
+- 리포트 시점: 실제 테스트킷으로 구간 파일을 쓰고(`Pjacoco.start(…, true)`/`stop`, 제어 URL 없음), 자식이 남긴
+  `_scheduled/`와 함께 `TraceMergeMain --test-windows`에 넣어 리포트 exec에 잡 클래스가 있는지 본다
+  (BSA-REQ-030, 032). 이를 위해 `:agent`의 `integrationTestImplementation`에 `:testkit-core`를 더한다.
+- OTel javaagent와의 조합은 `agent/src/otelE2e`의 `ScheduledRunOtelE2E`(`:agent:otelWeaveE2e`, jar가 없으면
+  건너뜀)로 본다(BSA-REQ-020).
+
+### 과제 11-1: 리뷰에서 추가된 테스트 (구현 뒤)
+
+**REQ-IDs:** BSA-REQ-001, 003, 013, 014, 018, 020, 021, 030, 041
+
+- `ScheduleWeaveFailuresTest`, `ScheduleAdviceNamesTest`: 위빙 실패 보고와 실행 이름 만들기가 예외를 던지지 않는다.
+- `PjacocoInProcessScheduledClaimTest`(+ 같은 모듈 테스트 트리의 `CoverageControl` 대역): 인-프로세스 JUnit 5
+  확장의 `claimScheduled` 호출.
+- `IdleFlushTakesNoScheduledRunsTest`, `ScheduledAttributionTest`의 종료 훅 2건: 병합이 일어나는 경로와 아닌 경로.
+- `ScheduledRunRecorderTest`: 색인 쓰기 재시도, 닫힌 뒤의 `begin`, 가장 큰 gap, 문서의 상한 값.
+- `ScheduledWindowMergerTest`: 중간에 깨진 모양 exec, 정렬·탐색, 가장 큰 slack.
+- `MessagingWeaveIT`: Kafka 레코드 리스너의 `List` 오버로드. `MessagingBatchAdviceTest`: 교체된 store, 읽을 수
+  없는 배치.
 
 ### 과제 12: 문서
 
@@ -284,7 +303,9 @@ public void close()
 
 ### 과제 13: 전체 회귀
 
-- `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:e2eCondyTest :agent:e2eJakartaTest`
+**REQ-IDs:** BSA-REQ-040
+
+- `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:e2eCondyTest :agent:e2eJakartaTest :agent:otelWeaveE2e :legacy-relocation:check`
 - `./gradlew :testkit-core:test :testkit-junit5:test :testkit-junit4:test :testkit-restassured:test :gradle-plugin:test`
 - main 소스가 Java 8 API만 쓰는지 `javac --release 8`로 확인한다(`-PtestJavaVersion=8`은 JDK 8 툴체인을
   내려받아야 해서 이 환경에서 되면 함께 돌린다).

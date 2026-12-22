@@ -13,11 +13,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.data.ExecutionDataWriter;
 import org.jacoco.core.data.SessionInfo;
 import org.jacoco.core.data.SessionInfoStore;
@@ -163,14 +166,31 @@ public final class ScheduledWindowMerger {
             }
         }
 
+        // Sorted by start, with the largest end seen so far at each position. For a window only the
+        // spans that start at or before its end can overlap (binary search), and walking back from
+        // there can stop as soon as nothing earlier ends late enough. An index holds up to a million
+        // rows, so every window must not look at every row.
+        Collections.sort(spans, new Comparator<Span>() {
+            public int compare(Span a, Span b) {
+                return a.start < b.start ? -1 : (a.start > b.start ? 1 : 0);
+            }
+        });
+        long[] maxEndUpTo = new long[spans.size()];
+        long maxEnd = Long.MIN_VALUE;
+        for (int i = 0; i < maxEndUpTo.length; i++) {
+            maxEnd = Math.max(maxEnd, spans.get(i).end);
+            maxEndUpTo[i] = maxEnd;
+        }
+
         // testId -> exec names of the shapes that ran in any of its windows
         Map<String, Set<String>> byTest = new LinkedHashMap<String, Set<String>>();
         for (Window window : windows) {
-            long from = window.start - slackMillis;
-            long to = window.end + slackMillis;
+            long from = minus(window.start, slackMillis);
+            long to = plus(window.end, slackMillis);
             if (droppedBefore > 0L && from <= droppedBefore) result.truncatedWindows++;
-            for (Span span : spans) {
-                if (span.start <= to && span.end >= from) {
+            for (int i = lastStartingAtOrBefore(spans, to); i >= 0 && maxEndUpTo[i] >= from; i--) {
+                Span span = spans.get(i);
+                if (span.end >= from) {
                     Set<String> stems = byTest.get(window.testId);
                     if (stems == null) {
                         stems = new LinkedHashSet<String>();
@@ -192,7 +212,7 @@ public final class ScheduledWindowMerger {
             boolean added = false;
             for (String stem : e.getValue()) {
                 Path shape = scheduled.resolve(stem + ".exec");
-                if (Files.isRegularFile(shape) && load(merged, shape)) {
+                if (Files.isRegularFile(shape) && addWhole(merged, shape)) {
                     added = true;
                 } else {
                     result.unreadableExecs++;
@@ -214,6 +234,61 @@ public final class ScheduledWindowMerger {
             System.err.println("[pjacoco][WARN] skipping unreadable exec " + exec + ": " + e);
             return false;
         }
+    }
+
+    /**
+     * Adds the coverage of the shape exec to {@code into}, all of it or none. The file is read on its
+     * own first: a file that turns out to be corrupt after some records, or that does not fit what is
+     * already there (a class id with another name or probe count), must not leave its first records
+     * behind in a test's exec.
+     */
+    private static boolean addWhole(ExecFileLoader into, Path exec) {
+        ExecFileLoader alone = new ExecFileLoader();
+        if (!load(alone, exec)) return false;
+        try {
+            for (ExecutionData data : alone.getExecutionDataStore().getContents()) {
+                ExecutionData existing = into.getExecutionDataStore().get(data.getId());
+                if (existing != null) {
+                    existing.assertCompatibility(data.getId(), data.getName(), data.getProbes().length);
+                }
+            }
+            for (ExecutionData data : alone.getExecutionDataStore().getContents()) {
+                into.getExecutionDataStore().put(data);
+            }
+            return true;
+        } catch (RuntimeException e) {
+            System.err.println("[pjacoco][WARN] skipping exec that does not fit the test's exec " + exec + ": " + e);
+            return false;
+        }
+    }
+
+    /** Index of the last span that starts at or before {@code time}; -1 if none. Spans are sorted by start. */
+    private static int lastStartingAtOrBefore(List<Span> spans, long time) {
+        int low = 0;
+        int high = spans.size() - 1;
+        int found = -1;
+        while (low <= high) {
+            int mid = (low + high) >>> 1;
+            if (spans.get(mid).start <= time) {
+                found = mid;
+                low = mid + 1;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return found;
+    }
+
+    /** {@code a + b} for a time and a non-negative width, stopping at the largest value instead of wrapping. */
+    private static long plus(long a, long b) {
+        long sum = a + b;
+        return (a >= 0L && b >= 0L && sum < 0L) ? Long.MAX_VALUE : sum;
+    }
+
+    /** {@code a - b} for a time and a non-negative width, stopping at the smallest value instead of wrapping. */
+    private static long minus(long a, long b) {
+        long difference = a - b;
+        return (a < 0L && b > 0L && difference > 0L) ? Long.MIN_VALUE : difference;
     }
 
     private static void write(Path target, String testId, ExecFileLoader merged) throws IOException {

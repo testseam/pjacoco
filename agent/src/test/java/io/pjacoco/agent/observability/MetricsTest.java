@@ -11,6 +11,7 @@ import io.pjacoco.agent.inbound.brave.BraveScopeInboundActivator;
 import io.pjacoco.agent.trace.TraceScopeBridge;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 class MetricsTest {
@@ -117,6 +118,7 @@ class MetricsTest {
 
     // BSA-REQ-003/015/022: the new counters are appended; the existing keys keep their order.
     @Test
+    @DisplayName("BSA-REQ-003/015/022: the summary line appends the batch and schedule counters and keeps the existing order")
     void summaryAppendsBatchAndScheduleCounters() {
         Metrics m = new Metrics();
         m.mixedBatches.incrementAndGet();

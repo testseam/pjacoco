@@ -39,6 +39,7 @@ class ScheduleNamesTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-013: a generated proxy suffix is dropped, so the name is the same in every run")
     void generatedProxySuffixIsDroppedSoTheStemIsStableAcrossRuns() {
         String plain = ScheduleNames.stem("com.example.Job#tick");
         assertEquals(plain, ScheduleNames.stem("com.example.Job$$SpringCGLIB$$0#tick"));

@@ -2,19 +2,24 @@
 
 > 출처(design spec): [`../specs/2026-12-22-batch-and-scheduled-attribution-design.md`](../specs/2026-12-22-batch-and-scheduled-attribution-design.md)
 > 구현 계획: [`../plans/2026-12-22-batch-and-scheduled-attribution.md`](../plans/2026-12-22-batch-and-scheduled-attribution.md)
-> 완료 정의(DoD): 커버리지 대상 요구사항이 모두 1개 이상의 통과 수용 테스트를 가진다(대상 매트릭스 전부 green).
+> 완료 정의(DoD): 커버리지 대상 요구사항의 **모든 수용기준**이 통과하는 테스트 1개 이상과 대응한다. 테스트가
+> 아닌 방법으로 확인한 수용기준은 그 방법을 적는다.
 
 ## 이 문서가 만들어진 경위
 
 요구사항은 처음에 설계 문서 3장의 표로만 있었고, 구현이 끝난 뒤(2026-12-22) 스펙 준수 리뷰에서 따로 된
 명세가 없다는 지적을 받아 이 문서로 옮겼다. REQ-ID는 설계 3장의 `BSA-REQ-0XX`를 그대로 쓴다. 번호가
-비어 있는 곳(007~009, 018~019 등)은 처음부터 쓰지 않은 번호이고, 앞으로도 다른 뜻으로 쓰지 않는다.
+비어 있는 곳(007~009, 019 등)은 처음부터 쓰지 않은 번호다. `BSA-REQ-018`은 이 문서를 리뷰하면서 추가했다.
 설계 3장의 표와 이 문서가 다르면 이 문서가 기준이다.
+
+한 요구사항이 여러 동작을 묶고 있는 곳이 있다(예: BSA-REQ-021). ID를 쪼개지 않고 수용기준에 번호를 붙여
+(`021-3`) 동작 하나를 가리킨다.
 
 용어:
 
 - **테스트 store**: 테스트 하나의 커버리지를 모으는 에이전트 안의 저장소. 테스트가 끝나면 `<testId>.exec`로 쓴다.
 - **등록된 키**: 지금 실행 중인 테스트로 에이전트가 알고 있는 testId.
+- **strict 모드**: 기본 설정(`autoRegister=false`). 에이전트가 모르는 testId에는 store를 만들지 않는다.
 - **모양**: 스케줄 실행 한 번이 지나간 코드의 집합(클래스별 probe 비트)을 해시한 값. 같은 일을 한 실행은
   모양이 같다.
 - **표시한 테스트**: 스케줄 커버리지를 받겠다고 스스로 밝힌 테스트(`@CoversScheduled`,
@@ -26,8 +31,11 @@
   가장 높은 레벨이다.
 - **Integration**: 실제 Spring Kafka/AMQP/Quartz 타입에 에이전트를 붙여(self-attach) 위빙된 코드를 실행한다.
 - **Unit**: 클래스 단위. 시계와 디렉터리를 주입한다.
+- **Inspection**: 테스트로 고정하지 못해 코드 구조로 보장하는 것. 해당 수용기준에 이유를 적는다.
 
 ## 요구사항 목록
+
+각 수용기준 끝의 `[…]`는 그 기준을 검증하는 테스트(`클래스#메서드`)다.
 
 ### 1. 배치 리스너
 
@@ -35,14 +43,21 @@
 
 - 유형: Functional
 - 우선순위: Must
-- 설명: `testKeyHeader`가 켜져 있으면 Spring Kafka 배치 리스너(`BatchMessageListener` 계열 4종,
-  `List`/`ConsumerRecords` 인자)와 Spring AMQP 배치 리스너(`onMessageBatch(List<Message>[, Channel])`)를
-  위빙한다.
+- 설명: `testKeyHeader`가 켜져 있으면 Spring Kafka 배치 리스너(`BatchMessageListener`와 그 하위 인터페이스
+  3종, `List`/`ConsumerRecords` 인자)와 Spring AMQP 배치 리스너(`onMessageBatch(List<Message>[, Channel])`)를
+  위빙한다. 새 옵션은 없다. `testKeyHeader`를 이미 쓰던 사용자는 옵션을 더하지 않아도 배치 리스너 귀속이
+  켜진다.
 - 수용기준:
-  - Given `testKeyHeader`가 설정된 에이전트, When Kafka 배치 리스너(인자 1·2·3개, `ConsumerRecords`)나 AMQP
-    배치 리스너가 호출되면, Then 호출 동안 헤더가 가리키는 테스트의 store로 기록되고 호출 뒤 이전 컨텍스트로
-    돌아간다.
-  - Given 배치 리스너 타입이 아닌 리스너, When `List` 인자를 받는 메서드가 호출되면, Then 배치로 다루지 않는다.
+  - 001-1: Given `testKeyHeader`가 설정된 에이전트, When Kafka 배치 리스너(`List` 인자 1개)가 호출되면, Then
+    호출 동안 헤더가 가리키는 테스트의 store로 기록되고 호출 뒤 이전 컨텍스트로 돌아간다.
+    [`MessagingWeaveIT#kafkaBatchListenerRunsUnderTheHeaderTestAndRestoresPrevious`]
+  - 001-2: Given 인자가 2개·3개인 Kafka 배치 리스너, `ConsumerRecords`를 받는 리스너, When 호출되면, Then
+    위빙된다. [`MessagingWeaveIT#kafkaBatchListenersWithAckAndConsumerAreWoven`, `#kafkaPollResultListenerIsWoven`]
+  - 001-3: Given AMQP 배치 리스너 2종, When `onMessageBatch`가 호출되면, Then 위빙된다.
+    [`MessagingWeaveIT#amqpBatchListenersAreWoven`]
+  - 001-4: Given 배치 리스너가 아닌 타입(JMS 리스너, Kafka 레코드 리스너)의 `onMessage(List)` 오버로드, When
+    호출되면, Then 배치로 다루지 않는다.
+    [`MessagingWeaveIT#listArgumentOnANonBatchListenerIsNotWoven`, `#listOverloadOnAKafkaRecordListenerIsNotWoven`]
 - 검증 레벨: Integration
 
 #### BSA-REQ-002 — 키가 하나인 배치
@@ -52,9 +67,11 @@
 - 설명: 배치에서 헤더를 가진 레코드가 모두 같은 키를 가리키고 그 키가 등록돼 있으면, 리스너 호출 동안 그
   테스트 store를 고정한다. 호출 뒤 이전 컨텍스트로 되돌린다.
 - 수용기준:
-  - Given 등록된 테스트 A와 헤더가 모두 A인 배치, When 리스너가 실행되면, Then 그 실행의 커버리지는 A의
-    exec에만 있다(다른 테스트가 함께 실행 중이어도).
-  - Given 헤더가 없는 레코드가 섞인 배치, When 결정하면, Then 헤더 없는 레코드는 결정에 참여하지 않는다.
+  - 002-1: Given 등록된 테스트 A·B와 헤더가 모두 A인 배치, When 리스너가 실행되면, Then 그 실행의 커버리지는
+    A의 exec에만 있다. [`BatchAndScheduleForkedE2E#scheduledRunsAndBatchesAreAttributed`,
+    `MessagingBatchAdviceTest#singleKeyBatchIsPinnedAndRestored`]
+  - 002-2: Given 헤더가 없는 레코드가 섞인 배치, When 결정하면, Then 헤더 없는 레코드는 결정에 참여하지 않는다.
+    [`MessagingBatchAdviceTest#recordsWithoutHeaderAreIgnoredForTheDecision`]
 - 검증 레벨: Forked E2E, Unit
 
 #### BSA-REQ-003 — 키가 섞인 배치의 공유 귀속
@@ -63,25 +80,43 @@
 - 우선순위: Must
 - 설명: 배치에 서로 다른 키가 2개 이상이고 그중 하나라도 등록돼 있으면, 호출 동안 임시 store에 기록하고
   호출이 끝날 때 등록된 각 테스트 store에 OR 병합한다. 해당 테스트의 사이드카에 `sharedBatches`를 기록하고
-  `mixedBatches` 메트릭을 올린다. 미등록 키의 레코드 처리분도 등록된 테스트에 함께 붙는다(계약).
+  `mixedBatches` 메트릭을 올린다. strict 모드에서 미등록 키의 레코드 처리분도 등록된 테스트에 함께
+  붙는다(계약). `autoRegister=true`에서는 기존 레코드 리스너와 같이 미등록 키도 자기 store를 얻어 공유 대상이
+  된다.
 - 수용기준:
-  - Given 등록된 테스트 A·B와 키가 A·B인 배치, When 리스너가 실행되면, Then 그 커버리지가 A와 B의 exec
+  - 003-1: Given 등록된 테스트 A·B와 키가 A·B인 배치, When 리스너가 실행되면, Then 그 커버리지가 A와 B의 exec
     양쪽에 있고 두 사이드카에 `sharedBatches`가 있으며 `mixedBatches`가 1 오른다.
-  - Given 등록된 A와 미등록 키가 섞인 배치, When 실행되면, Then 차단하지 않고 A에 병합한다.
-  - Given 리스너가 예외를 던지는 경우, When 호출이 끝나면, Then 그때까지의 기록은 병합된다.
+    [`BatchAndScheduleForkedE2E#scheduledRunsAndBatchesAreAttributed`, `MessagingWeaveIT#kafkaMixedBatchIsSharedByBothTests`,
+    `MessagingBatchAdviceTest#mixedBatchIsSharedByEveryNamedTest`]
+  - 003-2: Given strict 모드, 등록된 A와 미등록 키가 섞인 배치, When 실행되면, Then 차단하지 않고 A에 병합한다.
+    [`MessagingBatchAdviceTest#registeredAndUnregisteredKeysShareTheBatchWithTheRegisteredTest`]
+  - 003-3: Given 리스너가 예외를 던지는 경우, When 호출이 끝나면, Then 그때까지의 기록은 병합되고 컨텍스트가
+    돌아간다. [`MessagingBatchAdviceTest#exitAfterAListenerFailureStillMergesAndRestores`]
+  - 003-4: Given 같은 클래스의 probe가 이미 있는 store, When 병합하면, Then OR된다(빈 store면 그대로 들어간다).
+    [`TestStoreMergeTest#overlappingClassIsOred`, `#mergeIntoEmptyStore`]
+  - 003-5: Given 실행 요약 줄, When 출력하면, Then 새 카운터(`mixedBatches`, `scheduledRuns`, `scheduledShapes`,
+    `scheduledShapeOverflow`, `scheduledRunsMerged`)가 끝에 붙고 기존 키의 이름과 순서는 그대로다.
+    [`MetricsTest#summaryAppendsBatchAndScheduleCounters`]
+  - 003-6: Given 섞인 배치를 처리하는 동안 대상 테스트의 store가 닫히지 않은 채 교체된 경우(테스트 재시도),
+    When 배치가 끝나면, Then 레지스트리가 그 테스트로 들고 있는 store에 병합된다.
+    [`MessagingBatchAdviceTest#aStoreReplacedDuringASharedBatchIsNotMergedIntoTheDeadOne`]
 - 검증 레벨: Forked E2E, Integration, Unit
 
 #### BSA-REQ-004 — 귀속하지 않는 배치
 
 - 유형: Functional
 - 우선순위: Must
-- 설명: 헤더가 하나도 없는 배치는 소비 스레드의 컨텍스트를 그대로 둔다. 헤더는 있으나 등록된 키가 하나도
-  없으면 차단한다. 안전하지 않은 키가 하나라도 있으면 호출 전체를 차단하고 `unsafeTestKeys`를 올린다.
+- 설명: 헤더가 하나도 없는 배치는 소비 스레드의 컨텍스트를 그대로 둔다. strict 모드에서 헤더는 있으나
+  등록된 키가 하나도 없으면 차단한다. 안전하지 않은 키가 하나라도 있으면 모드와 무관하게 호출 전체를
+  차단하고 `unsafeTestKeys`를 그런 키의 수(서로 다른 키 기준)만큼 올린다. 안전한 키는 기존 규칙
+  (`TestKeys.isSafeExternalKey`) 그대로다: 비어 있지 않고, UTF-8로 200바이트 이하이며, `..`·`/`·`\`·제어 문자가 없다.
 - 수용기준:
-  - Given 헤더 없는 배치, When 실행되면, Then 스레드의 컨텍스트가 바뀌지 않는다.
-  - Given 등록된 키가 없는 배치, When 실행되면, Then 그 실행은 어느 테스트에도 기록되지 않는다.
-  - Given 등록된 키 A와 안전하지 않은 키(경로 문자 등)가 섞인 배치, When 실행되면, Then A에도 기록되지
-    않고 `unsafeTestKeys`가 오른다.
+  - 004-1: Given 헤더 없는 배치, When 실행되면, Then 스레드의 컨텍스트가 바뀌지 않는다.
+    [`MessagingBatchAdviceTest#batchWithoutHeaderChangesNothing`]
+  - 004-2: Given strict 모드, 등록된 키가 없는 배치, When 실행되면, Then 그 실행은 어느 테스트에도 기록되지
+    않는다. [`MessagingBatchAdviceTest#onlyUnregisteredKeysBlockTheCall`]
+  - 004-3: Given 등록된 키 A와 안전하지 않은 키(경로 문자 등)가 섞인 배치, When 실행되면, Then A에도 기록되지
+    않고 `unsafeTestKeys`가 오른다. [`MessagingBatchAdviceTest#unsafeKeyBlocksTheWholeBatch`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-005 — 공유 귀속 중의 테스트 종료
@@ -91,8 +126,9 @@
 - 설명: 공유 귀속 중에 대상 테스트가 stop되면, stop 시점까지 임시 store에 쌓인 probe를 그 테스트에 병합한
   뒤 flush한다. 같은 배치가 한 테스트에 두 번 집계되지 않는다.
 - 수용기준:
-  - Given A·B가 섞인 배치를 처리 중, When A가 stop되면, Then A의 exec에 그때까지의 기록이 있고, 배치가
-    끝난 뒤에도 A의 `sharedBatches`는 1이다.
+  - 005-1: Given A·B가 섞인 배치를 처리 중, When A가 stop되면, Then A의 exec에 그때까지의 기록이 있고, 배치가
+    끝난 뒤에도 A의 `sharedBatches`는 1이다. [`MessagingBatchAdviceTest#testStoppedDuringASharedBatch`,
+    `TestStoreMergeTest#absorbThenDetachDoesNotCountTwice`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-006 — 중첩된 배치 리스너
@@ -102,8 +138,8 @@
 - 설명: 공유 귀속이 진행 중인 스레드에서 중첩 호출된 배치 리스너(필터링 어댑터 → 실제 어댑터)는 아무것도
   바꾸지 않는다.
 - 수용기준:
-  - Given 공유 귀속 중인 스레드, When 안쪽 배치 리스너가 호출되면, Then 컨텍스트와 집계가 바뀌지 않고
-    바깥 호출이 끝날 때 한 번만 병합된다.
+  - 006-1: Given 공유 귀속 중인 스레드, When 안쪽 배치 리스너가 호출되면, Then 컨텍스트와 집계가 바뀌지 않고
+    바깥 호출이 끝날 때 한 번만 병합된다. [`MessagingBatchAdviceTest#nestedBatchCallInsideASharedCallIsANoOp`]
 - 검증 레벨: Unit
 
 ### 2. 스케줄 캡처
@@ -113,17 +149,27 @@
 - 유형: Functional
 - 우선순위: Must
 - 설명: `scheduleCapture=true`일 때 Spring `ScheduledMethodRunnable.run()`과 Quartz
-  `Job.execute(JobExecutionContext)`(추상 상위 클래스가 선언한 것 포함)를 위빙한다. 기본값 false에서는
-  아무것도 위빙하지 않는다.
+  `Job.execute(JobExecutionContext)`(추상 상위 클래스가 선언한 것 포함)를 위빙한다. 기본값은 false이고, 그때는
+  스케줄 실행을 캡처하지 않는다.
 - 수용기준:
-  - Given `scheduleCapture=true`, When `@Scheduled` 메서드가 실행되면, Then 메서드 이름을 딴 전용 store에
-    기록된다.
-  - Given `QuartzJobBean`처럼 추상 클래스가 `execute`를 `final`로 선언한 잡, When 실행되면, Then 한 번
-    잡힌다(두 번 아님).
-  - Given 클래스 파일이 없는 인터페이스가 붙은 잡 클래스(다른 에이전트가 런타임에 덧붙인 경우), When 로드되면,
-    Then 위빙된다.
-  - Given 옵션을 주지 않은 에이전트, When 옵션을 읽으면, Then `scheduleCapture`는 false다.
-- 검증 레벨: Integration, Unit
+  - 010-1: Given `scheduleCapture=true`, When `@Scheduled` 메서드가 실행되면, Then `<선언 클래스>#<메서드>`
+    이름의 전용 store에 기록된다. [`ScheduleWeaveIT#springScheduledMethodRunsInItsOwnStore`]
+  - 010-2: Given `QuartzJobBean`처럼 추상 클래스가 `execute`를 `final`로 선언한 잡, When 실행되면, Then 한 번
+    잡힌다(두 번 아님). `Job`을 직접 구현한 클래스도 잡힌다.
+    [`ScheduleWeaveIT#quartzJobBeanShapeIsCapturedOnce`, `#directQuartzJobIsCaptured`]
+  - 010-3: Given Quartz 잡, When 실행되면, Then 실행 이름은 `quartz-<JobDetail 키>`이고, 키를 읽을 수 없으면
+    잡의 클래스 이름이다. [`ScheduleWeaveIT#quartzJobBeanShapeIsCapturedOnce`, `#quartzJobWithoutAContextIsNamedAfterItsClass`]
+  - 010-4: Given 클래스 파일이 없는 인터페이스가 붙은 잡 클래스(다른 에이전트가 런타임에 덧붙인 경우), When
+    로드되면, Then 위빙된다. [`ScheduleWeaveIT#jobWithAnInterfaceThatHasNoClassFileIsWoven`]
+  - 010-5: Given 옵션을 주지 않은 에이전트, When 옵션을 읽으면, Then `scheduleCapture`는 false다. 그 에이전트를
+    붙인 JVM에는 `_scheduled/`가 생기지 않는다.
+    [`AgentOptionsScheduleTest#defaults`, `BatchAndScheduleForkedE2E#withoutTheOptionsTheSameCoverageReachesNoTest`]
+  - 010-6: Given 위빙됐지만 recorder가 없는 상태, When 잡이 실행되면, Then 아무 일도 하지 않는다.
+    [`ScheduleWeaveIT#captureOffDoesNothing`]
+- 검증 레벨: Integration, Forked E2E, Unit
+- 테스트로 고정하지 않은 것: 기본 설정에서 스케줄 클래스의 바이트코드가 변환되지 않는다는 것 자체. 변환 여부를
+  가르는 곳은 `Bootstrap`의 `if (options.scheduleCapture())` 한 줄이고(Inspection), 밖에서 보이는 결과는
+  010-5가 확인한다.
 
 #### BSA-REQ-011 — 실행 전용 store를 만드는 조건
 
@@ -134,13 +180,24 @@
   상태이거나 그 밖의 컨텍스트(제어 평면·헤더·baggage·요청 진입)가 있으면 아무것도 하지 않는다. recorder가
   닫힌 뒤에는 아무것도 건드리지 않는다.
 - 수용기준:
-  - Given 컨텍스트가 없는 스레드, When 실행이 시작되면, Then 전용 store가 고정되고 끝나면 지워진다.
-  - Given `keySource`가 `trace`뿐인 store, When 실행이 시작되면, Then 전용 store가 넘겨받고 끝나면 이전
-    store로 돌아간다.
-  - Given 테스트 자신의 컨텍스트, 고정·차단된 컨텍스트, 다른 key source가 있는 store, When 실행이 시작되면,
-    Then 캡처하지 않고 컨텍스트를 그대로 둔다.
-  - Given 닫힌 recorder, When 실행이 시작되면, Then 캡처하지 않고 스레드의 store를 레지스트리에서 빼지도 않는다.
+  - 011-1: Given 컨텍스트가 없는 스레드, When 실행이 시작되면, Then 전용 store가 고정되고 끝나면 지워진다.
+    [`ScheduledRunRecorderTest#noContextPinsARunStoreAndClearsIt`]
+  - 011-2: Given probe가 이미 있는 `trace` store, When 실행이 시작되면, Then 전용 store가 넘겨받고 끝나면 그
+    store로 돌아간다. [`ScheduledRunRecorderTest#aTracerStoreWithCoverageIsTakenOverAndRestored`,
+    `ScheduleWeaveIT#tracerScopeAroundTheRunIsTakenOver`]
+  - 011-3: Given 테스트 자신의 컨텍스트, 고정·차단된 컨텍스트, 다른 key source가 있는 store, When 실행이
+    시작되면, Then 캡처하지 않고 컨텍스트를 그대로 둔다.
+    [`ScheduledRunRecorderTest#aTestContextIsNotTakenOver`, `#pinnedAndBlockedContextsAreNotTakenOver`,
+    `#aRequestTraceStoreIsNotTakenOver`, `ScheduleWeaveIT#jobCalledOnATestThreadStaysWithTheTest`]
+  - 011-4: Given 실행 중인 스케줄 실행, When 그 안에서 다른 잡이 호출되거나 트레이서 scope가 열리면, Then
+    바깥 실행의 store가 그대로 쓰인다.
+    [`ScheduleWeaveIT#nestedJobStaysInTheOuterRun`, `#tracerScopeInsideTheRunDoesNotReplaceTheRunStore`]
+  - 011-5: Given 닫힌 recorder, When 실행이 시작되면, Then 캡처하지 않고 스레드의 store를 레지스트리에서 빼지도
+    않는다. [`ScheduledRunRecorderTest#afterCloseNothingIsTouched`]
 - 검증 레벨: Integration, Unit
+- 정해 둔 것: `close()`는 JVM 종료 훅에서 한 번만 불린다. `close()`와 같은 순간에 시작하는 실행은 캡처되지
+  않을 수 있고, 그 실행이 넘겨받으려던 빈 trace store는 이미 버려졌을 수 있다. 종료 중이라 출력에는 차이가
+  없으므로 이 경합은 순서를 고정하지 않는다.
 
 #### BSA-REQ-012 — 레지스트리에 부담을 주지 않음
 
@@ -149,8 +206,11 @@
 - 설명: 실행 전용 store는 레지스트리 밖에 둔다. 넘겨받은 trace store가 비어 있으면 레지스트리에서 버린다.
   스케줄 캡처가 활성 테스트 수·`maxStores`·reaper 부담을 늘리지 않는다.
 - 수용기준:
-  - Given 실행 중인 스케줄 실행, When 레지스트리의 활성 목록을 보면, Then 실행 store는 없다.
-  - Given 비어 있는 trace store를 넘겨받은 실행, When 시작하면, Then 그 store는 레지스트리에서 사라진다.
+  - 012-1: Given 실행 중인 스케줄 실행, When 레지스트리의 활성 목록을 보면, Then 실행 store는 없다.
+    [`ScheduledRunRecorderTest#runStoresAreNotInTheRegistry`]
+  - 012-2: Given 비어 있는 trace store를 넘겨받은 실행, When 시작하면, Then 그 store는 레지스트리에서 사라지고,
+    실행이 끝난 뒤 스레드에는 컨텍스트가 없다. [`ScheduledRunRecorderTest#anEmptyTracerStoreIsDiscarded`,
+    `ScheduleWeaveIT#tracerScopeAroundTheRunIsTakenOver`]
 - 검증 레벨: Unit, Integration
 
 #### BSA-REQ-013 — 모양별 exec
@@ -159,28 +219,58 @@
 - 우선순위: Must
 - 설명: 실행이 끝나면 커버리지 모양을 계산한다. 처음 보는 모양이면 `_scheduled/<job>-<shape>.exec`를
   쓴다(임시 파일 → 원자적 이동). 쓰기에 실패한 모양은 다음 주기 flush와 종료 때 다시 시도한다. 파일 이름에
-  쓰는 잡 이름은 평범한 파일 이름이어야 하고, 서로 다른 잡이 같은 이름이 되지 않아야 한다.
+  쓰는 잡 이름은 평범한 파일 이름이어야 한다. 긴 이름을 자르거나 문자를 바꿀 때는 원래 이름의 해시(SHA-1 앞
+  8자리, 32비트)를 붙여 서로 다른 잡을 가른다. 모양은 클래스 id 오름차순으로 probe 개수와 probe 비트를 넣은 SHA-1의 앞 12자리(48비트)다. 파일 이름은
+  `<다듬은 잡 이름의 앞 80자>[-<SHA-1 8자리>]-<모양 12자리>.exec`다. 둘 다 충돌을 따로 검사하지
+  않으며, 충돌하면 두 잡(또는 두 모양)이 한 exec를 같이 쓴다(실제보다 넓게 귀속하는 방향).
 - 수용기준:
-  - Given 같은 코드를 지나간 실행 둘, When 끝나면, Then exec는 하나다. 다른 코드를 지나가면 exec가 하나 더
-    생긴다.
-  - Given 계측된 코드를 지나가지 않은 실행, When 끝나면, Then 아무 파일도 남지 않는다.
-  - Given 첫 쓰기에 실패한 모양, When 다음 flush가 돌면, Then exec가 써진다.
-  - Given 앞 80자가 같은 긴 잡 이름 둘, 또는 치환되는 문자만 다른 이름 둘, When 파일 이름을 만들면, Then 서로
-    다르다.
+  - 013-1: Given 같은 코드를 지나간 실행 둘, When 끝나면, Then exec는 하나다. 다른 코드를 지나가면 exec가 하나
+    더 생긴다. [`ScheduledRunRecorderTest#oneExecPerShape`]
+  - 013-2: Given 모양을 계산할 때, When 클래스 순서만 다르면, Then 같은 모양이다. probe 하나, 클래스 하나, probe
+    개수가 다르면 다른 모양이다. [`ShapeHasherTest` 4건]
+  - 013-3: Given 계측된 코드를 지나가지 않은 실행, When 끝나면, Then 아무 파일도 남지 않는다.
+    [`ScheduledRunRecorderTest#emptyRunLeavesNothing`]
+  - 013-4: Given 첫 쓰기에 실패한 모양, When 다음 flush가 돌면, Then exec가 써진다.
+    [`ScheduledRunRecorderTest#failedShapeWriteIsRetried`]
+  - 013-5: Given 임의의 잡 이름, When 파일 이름을 만들면, Then 디렉터리를 벗어나지 않는 평범한 파일 이름이다.
+    [`ScheduleNamesTest#stemsAreSafeFileNames`, `ExecWriterAttributionFieldsTest#writeSnapshotRefusesAPathEscape`,
+    `#writeSnapshotWritesAReadableExec`]
+  - 013-6: Given 앞 80자가 같은 긴 잡 이름 둘, 또는 치환되는 문자만 다른 이름 둘, When 파일 이름을 만들면, Then
+    서로 다르다. [`ScheduleNamesTest#truncationDoesNotMergeTwoJobs`, `#replacementDoesNotMergeTwoJobs`]
+  - 013-7: Given 실행마다 달라지는 프록시 접미사(CGLIB)가 붙은 클래스 이름, When 파일 이름을 만들면, Then
+    접미사가 없는 이름과 같다. [`ScheduleNamesTest#generatedProxySuffixIsDroppedSoTheStemIsStableAcrossRuns`]
 - 검증 레벨: Unit
+- 테스트로 고정하지 않은 것: "종료 때 다시 시도". `close()`가 `flushIndex()`를 부르는 것으로 보장한다(Inspection).
+  013-4가 그 `flushIndex()`의 재시도를 확인한다.
 
 #### BSA-REQ-014 — 실행 구간 색인
 
 - 유형: Functional
 - 우선순위: Must
-- 설명: 실행 구간을 색인에 남긴다. 같은 잡·같은 모양이고 두 구간이 `scheduleCoalesceGapMillis` 이내로 붙어
-  있으면 한 구간으로 잇는다(시작은 min, 끝은 max). 색인은 메모리(최근 65,536구간)와
-  `_scheduled/runs-<jvm>-<seq>.tsv`에 둔다.
+- 설명: 실행 구간을 색인에 남긴다. 같은 잡·같은 모양이고, 그 잡의 **가장 최근 구간**과
+  `scheduleCoalesceGapMillis` 이내로 붙어 있으면 그 구간에 잇는다(시작은 min, 끝은 max). 가장 최근 구간 하나와만
+  비교하므로, 순서가 뒤바뀌어 끝난 실행 셋 이상이 서로 겹치면 구간이 둘로 남을 수 있다. 이때 커버리지는 같고
+  `scheduledRuns` 수만 커진다. 색인은 메모리(최근 65,536구간)와 `_scheduled/runs-<jvm>-<seq>.tsv`에 둔다.
+  `scheduleCoalesceGapMillis`의 기본값은 1000이고 0 이상의 정수만 받는다. 색인 파일의 한 줄은
+  `시작(ms)<TAB>끝(ms)<TAB>exec 이름(.exec 없이)`이고, `<jvm>`은 `<pid>-<8자리 16진수>`, `<seq>`는 `000000`부터
+  시작하는 6자리 번호다. 디스크에는 1초 주기 flush와 종료 때 쓴다.
 - 수용기준:
-  - Given 같은 잡·같은 모양의 실행이 gap 이내로 이어질 때, When 색인을 보면, Then 한 구간이다.
-  - Given gap을 넘거나 모양이 다른 실행, When 색인을 보면, Then 새 구간이다.
-  - Given 겹쳐 돌다가 순서가 바뀌어 끝난 실행들, When 이으면, Then 전체 범위가 남는다.
-  - Given 잘못된 `scheduleCoalesceGapMillis`, When 옵션을 읽으면, Then 경고하고 기본값을 쓴다.
+  - 014-1: Given 같은 잡·같은 모양의 실행이 gap 이내로 이어질 때, When 색인을 보면, Then 한 구간이다.
+    [`ScheduledRunRecorderTest#adjacentRunsOfOneShapeAreOneInterval`]
+  - 014-2: Given gap을 넘거나 모양이 다른 실행, When 색인을 보면, Then 새 구간이다.
+    [`ScheduledRunRecorderTest#gapOrShapeChangeStartsANewInterval`]
+  - 014-3: Given 겹쳐 돌다가 순서가 바뀌어 끝난 실행 둘, When 이으면, Then 전체 범위가 남는다.
+    [`ScheduledRunRecorderTest#outOfOrderEndsKeepMinAndMax`]
+  - 014-4: Given 넓어진 구간, When flush하면, Then 색인 파일에 새 끝으로 다시 써진다.
+    [`ScheduledRunRecorderTest#widenedIntervalIsRewritten`]
+  - 014-5: Given 메모리 상한을 넘는 구간 수, When 계속 넓어지는 구간이 있으면, Then 그 구간은 밀려나지 않고,
+    잘림 표시 시각은 앞으로만 간다. [`ScheduledRunRecorderTest#growingIntervalSurvivesTheIntervalCap`]
+  - 014-6: Given 잘못된 `scheduleCoalesceGapMillis`, When 옵션을 읽으면, Then 경고하고 기본값을 쓴다.
+    [`AgentOptionsScheduleTest#badGapFallsBackWithAWarning`]
+  - 014-7: Given 가장 큰 `long` 값의 gap, When 실행이 이어지면, Then 넘침 없이 한 구간으로 잇는다.
+    [`ScheduledRunRecorderTest#theLargestGapStillCoalesces`]
+  - 014-8: Given 문서가 약속한 메모리 상한, When 상수를 보면, Then 65,536구간이다.
+    [`ScheduledRunRecorderTest#documentedLimits`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-015 — 모양 수 상한
@@ -188,10 +278,12 @@
 - 유형: Non-functional
 - 우선순위: Must
 - 설명: 모양 수가 JVM당 상한(1,024)을 넘으면 새 모양은 JVM당 하나인 overflow 모양(`overflow-<jvm>`)에
-  합친다(실제보다 넓게 귀속하는 방향). `scheduledShapeOverflow` 메트릭을 올린다.
+  합친다(실제보다 넓게 귀속하는 방향). `scheduledShapeOverflow` 메트릭을 올리고, 처음 넘을 때 경고를 한 번
+  남긴다. overflow exec는 실행이 끝날 때마다가 아니라 주기 flush와 종료 때 쓴다.
 - 수용기준:
-  - Given 상한에 도달한 recorder, When 새 모양의 실행이 끝나면, Then 새 exec를 만들지 않고 overflow exec
-    하나에 합치며 메트릭이 오른다.
+  - 015-1: Given 상한에 도달한 recorder, When 새 모양의 실행이 끝나면, Then 새 exec를 만들지 않고 overflow exec
+    하나에 합치며 메트릭이 오른다. [`ScheduledRunRecorderTest#overflowShapeHoldsTheUnion`]
+  - 015-2: Given 문서가 약속한 상한, When 상수를 보면, Then 1,024개다. [`ScheduledRunRecorderTest#documentedLimits`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-016 — 실행 종료와 테스트 종료의 경합
@@ -201,10 +293,13 @@
 - 설명: 실행의 종료 처리와 테스트 stop의 병합이 겹쳐도 그 실행은 "실행 중"이나 "색인" 중 정확히 한 곳에서
   보인다(빠지지도 두 번 기록되지도 않는다).
 - 수용기준:
-  - Given 끝나는 중인 실행과 동시에 닫히는 테스트, When 병합하면, Then 그 실행은 한 번만 집계된다.
-  - Given 실행 중인 실행이 있는 채로 recorder가 닫힐 때, When 그 실행이 나중에 끝나면, Then 아무것도 더
-    기록되지 않는다.
-- 검증 레벨: Unit
+  - 016-1: Given 여러 스레드에서 끝나는 실행들, When 모두 끝나면, Then 실행 수와 남은 실행 중 목록이 맞는다
+    (잃거나 두 번 센 것이 없다). [`ScheduledRunRecorderTest#endAndMergeNeverLoseOrDoubleARun`]
+  - 016-2: Given 실행 중인 실행이 있는 채로 recorder가 닫힐 때(종료 훅, 부분 덤프 뒤), When 닫히면, Then 그
+    실행은 닫힌 시각까지의 구간으로 한 번 색인에 남고, 그 실행이 나중에 끝나도 아무것도 더 기록되지 않는다. [`ScheduledRunRecorderTest#closeThenEndPublishesOnce`]
+- 검증 레벨: Unit + Inspection. "실행 중 목록에서 빼기"와 "색인에 넣기"는 `end()`의 한 임계 구역 안에 있고,
+  병합도 같은 락을 잡는다. 이 둘을 서로 다른 임계 구역으로 나누는 실수는 테스트가 잡지 못한다(실패가 확률로만
+  나타나는 테스트가 된다). 그래서 이 부분은 코드 구조로 보장한다(설계 11장 F4).
 
 #### BSA-REQ-017 — 색인 파일의 크기 제한
 
@@ -213,9 +308,27 @@
 - 설명: 색인 파일은 세그먼트로 돌린다(세그먼트당 125,000줄, 최근 8개 유지). 지워진 범위는 새 세그먼트 첫
   줄 `#dropped-before`로 남긴다.
 - 수용기준:
-  - Given 세그먼트 줄 수를 넘는 실행 기록, When 쓰면, Then 새 세그먼트 파일이 생기고 가장 오래된 것이
-    지워지며 새 세그먼트 첫 줄에 `#dropped-before<TAB>시각`이 있다.
+  - 017-1: Given 세그먼트 줄 수를 넘는 실행 기록, When 쓰면, Then 새 세그먼트 파일이 생긴다. 세그먼트가 유지
+    개수를 넘으면 가장 오래된 것이 지워지고 새 세그먼트 첫 줄에 `#dropped-before<TAB>시각`이 있다.
+    [`ScheduledRunRecorderTest#indexSegmentsRollAndDropTheOldest`]
+  - 017-2: Given 문서가 약속한 크기, When 상수를 보면, Then 세그먼트당 125,000줄, 8개다(JVM당 1,000,000줄).
+    [`ScheduledRunRecorderTest#documentedLimits`]
 - 검증 레벨: Unit
+
+#### BSA-REQ-018 — 색인 쓰기 실패의 복구
+
+- 유형: Non-functional
+- 우선순위: Must
+- 설명: 색인 파일에 쓰지 못한 구간은 버리지 않고 다음 flush에서 다시 쓴다. 리포트 시점 병합은 디스크의
+  색인만 보므로, 출력 디렉터리가 잠깐 쓸 수 없었다고 해서 그 구간의 실행이 조용히 빠지면 안 된다. 같은 줄이
+  두 번 써질 수 있고, 읽는 쪽은 합집합을 쓰므로 문제없다. 쓰지 못한 채 쌓인 구간은 메모리 색인과 같은 수까지만
+  들고 있고, 그보다 많아지면 오래된 것부터 포기한다.
+- 수용기준:
+  - 018-1: Given 색인 파일에 쓸 수 없는 동안 끝난 실행, When 쓸 수 있게 된 뒤 flush가 돌면, Then 그 구간의 줄이
+    색인에 있다. [`ScheduledRunRecorderTest#failedIndexWriteIsRetried`]
+- 검증 레벨: Unit
+- 추가 경위: 이 문서와 코드를 리뷰한 두 리뷰어가 같은 결함(쓰기 전에 대기 목록을 비움)을 지적했다. 재현
+  테스트를 먼저 쓰고 고쳤다.
 
 ### 3. 스케줄 귀속
 
@@ -227,13 +340,20 @@
   귀속 대상 테스트는 `[store 시작, 지금]`과 겹치는 스케줄 구간의 모양을 store에 OR 병합한 뒤 flush한다.
   실행 중인 스케줄 실행은 현재 스냅샷을 병합한다.
 - 수용기준:
-  - Given 표시한 테스트가 실행 중인 동안 실제 `@Scheduled` 잡이 돌았을 때, When 테스트가 stop되면, Then 잡의
-    클래스가 그 테스트의 exec에 있다.
-  - Given 표시한 테스트와 표시하지 않은 테스트가 함께 실행 중, When 둘 다 stop되면, Then 표시한 쪽에만 있다.
-  - Given 구간의 끝이 테스트 시작과 맞닿은 실행, When 병합하면, Then 겹친 것으로 본다.
-  - Given stop 시점에 아직 실행 중인 실행, When 병합하면, Then 그때까지의 기록이 들어간다.
-  - Given OpenTelemetry javaagent가 함께 붙은 JVM, When 표시한 테스트가 stop되면, Then 잡의 커버리지가 그
-    테스트의 exec에 있다.
+  - 020-1: Given 표시한 테스트가 실행 중인 동안 실제 `@Scheduled` 잡이 돌았을 때, When 테스트가 stop되면, Then
+    잡의 클래스가 그 테스트의 exec에 있다. [`BatchAndScheduleForkedE2E#scheduledRunsAndBatchesAreAttributed`,
+    `ScheduleWeaveIT#claimingTestGetsTheWovenRun`, `ScheduledAttributionTest#claimingTestGetsOverlappingRuns`]
+  - 020-2: Given 끝이 테스트 시작과 맞닿았거나 시작이 테스트 끝과 맞닿은 실행, When 병합하면, Then 겹친 것으로
+    본다(`실행 시작 ≤ 테스트 끝`이고 `실행 끝 ≥ 테스트 시작`). 구간 밖의 실행은 병합하지 않는다. [`ScheduledAttributionTest#windowBoundaries`]
+  - 020-3: Given stop 시점에 아직 실행 중인 실행, When 병합하면, Then 그때까지의 기록이 들어간다.
+    [`ScheduledAttributionTest#inFlightRunIsMergedAsASnapshot`]
+  - 020-4: Given 자기 커버리지가 없는 표시한 테스트, When 비어 있으면 버리는 종료 경로(인-프로세스
+    `deactivate`)로 끝나면, Then 스케줄 커버리지가 든 exec가 남는다.
+    [`ScheduledAttributionTest#scheduledCoverageKeepsAnOtherwiseEmptyTest`]
+  - 020-5: Given 끝나지 않은 표시한 테스트, When JVM 종료 훅이 부분 덤프를 하면, Then 그 exec에 스케줄 커버리지가
+    있다. [`ScheduledAttributionTest#shutdownDumpUnderOptinCoversOnlyClaimingTests`]
+  - 020-6: Given OpenTelemetry javaagent가 함께 붙은 JVM, When 표시한 테스트가 stop되면, Then 잡의 커버리지가 그
+    테스트의 exec에 있다. [`ScheduledRunOtelE2E#scheduledRunUnderTheOtelAgentReachesTheClaimingTest`]
 - 검증 레벨: Forked E2E, Integration, Unit
 
 #### BSA-REQ-021 — 귀속 대상
@@ -242,17 +362,43 @@
 - 우선순위: Must
 - 설명: 기본(`scheduleAttribution=optin`)은 표시한 테스트만 대상이다. `scheduleAttribution=all`이면
   명시적으로 stop된 모든 테스트가 대상이다. 종료 훅의 부분 덤프에서는 `optin`이면 표시한 테스트만, `all`이면
-  표시한 테스트와 제어 평면으로 시작한 테스트만 대상이다(어느 쪽이든 traceId store 제외).
+  표시한 테스트와 제어 평면으로 시작한 테스트만 대상이다(어느 쪽이든 traceId store 제외). 병합은 테스트가
+  닫힐 때만 한다. 살아 있는 store를 idle flush로 쓸 때는 병합하지 않는다.
 - 수용기준:
-  - Given 기본 설정, When 표시하지 않은 테스트가 stop되면, Then 스케줄 커버리지를 받지 않는다.
-  - Given `start?scheduled=true`, `CoverageControl.claimScheduled(testId)`, `@CoversScheduled`(메서드·클래스·
-    바깥 클래스) 중 하나로 표시한 테스트, When stop되면, Then 대상이다.
-  - Given 인-프로세스 JUnit 5 확장과 표시한 테스트, When 테스트가 시작되면, Then `activate` 뒤에
+  - 021-1: Given 기본 설정, When 표시하지 않은 테스트가 stop되면, Then 스케줄 커버리지를 받지 않는다. 표시한
+    테스트와 함께 실행 중이었어도 같다. [`ScheduledAttributionTest#nonClaimingTestGetsNothingByDefault`,
+    `BatchAndScheduleForkedE2E#scheduledRunsAndBatchesAreAttributed`]
+  - 021-2: Given `POST …/test/start?testId=…&scheduled=true`, When 그 테스트가 stop되면, Then 대상이다.
+    [`ControlEndpointTest#startWithScheduledFlagClaimsScheduledCoverage`]
+  - 021-3: Given `CoverageControl.claimScheduled(testId)`, When 실행 중인 테스트에 부르면, Then 대상이 된다.
+    실행 중이 아닌 testId는 거부한다. [`CoverageControlTest#claimScheduledMarksTheActiveTestAndIgnoresEverythingElse`,
+    `ScheduledAttributionTest#claimScheduledOnAnUnknownTestIsRefused`]
+  - 021-4: Given `@CoversScheduled`가 메서드, 클래스, 바깥 클래스 중 하나에 붙은 JUnit 5 테스트(블랙박스 확장),
+    When 시작하면, Then 시작 요청에 `scheduled=true`가 붙는다. 붙지 않은 테스트의 요청은 이전과 같다.
+    [`PjacocoExtensionTest#aMethodMarkedCoversScheduledStartsWithTheScheduledFlag`,
+    `#aMarkedClassCoversItsMethodsAndItsNestedClasses`, `#anUnmarkedTestStartsExactlyAsBefore`,
+    `PjacocoWindowsTest#scheduledTestSendsTheFlagAndWritesItsWindow`, `#plainTestSendsNoFlagAndWritesNoWindow`]
+  - 021-5: Given 인-프로세스 JUnit 5 확장과 표시한 테스트, When 테스트가 시작되면, Then `activate` 뒤에
     `claimScheduled`가 불리고, 표시하지 않은 테스트에서는 불리지 않는다.
-  - Given `scheduleAttribution=all`, When 종료 훅이 traceId store를 덤프하면, Then 아무것도 병합하지 않는다.
-  - Given 알 수 없는 `scheduleAttribution` 값, When 옵션을 읽으면, Then 경고하고 `optin`을 쓴다.
-  - Given 구간이 겹치는 표시한 테스트 둘, When 둘 다 stop되면, Then 둘 다 받는다.
-- 검증 레벨: Unit (제어 엔드포인트는 실제 HTTP 서버로)
+    [`PjacocoInProcessScheduledClaimTest` 3건]
+  - 021-6: Given `scheduleAttribution=all`, When 표시하지 않은 테스트가 stop되면, Then 받는다.
+    [`ScheduledAttributionTest#attributeAllCoversEveryStoppedTest`]
+  - 021-7: Given 기본 설정의 종료 훅, When 표시한 테스트와 표시하지 않은 제어 평면 테스트를 덤프하면, Then 표시한
+    쪽만 받는다. [`ScheduledAttributionTest#shutdownDumpUnderOptinCoversOnlyClaimingTests`]
+  - 021-8: Given `scheduleAttribution=all`의 종료 훅, When 제어 평면으로 시작한 테스트와 traceId store를 덤프하면,
+    Then 테스트는 받고 traceId store는 받지 않는다.
+    [`ScheduledAttributionTest#shutdownDumpSkipsTracerStoresButCoversControlStartedTests`]
+  - 021-9: Given 살아 있는 store의 idle flush, When 쓰면, Then `all`에서도 병합하지 않는다. 그 뒤의 stop은
+    병합한다. [`IdleFlushTakesNoScheduledRunsTest#idleFlushMergesNothingAndTheStopStillDoes`]
+  - 021-10: Given 구간이 겹치는 표시한 테스트 둘, When 둘 다 stop되면, Then 둘 다 받는다.
+    [`ScheduledAttributionTest#overlappingClaimingTestsBothGetTheRun`]
+  - 021-11: Given 알 수 없는 `scheduleAttribution` 값, When 옵션을 읽으면, Then 경고하고 `optin`을 쓴다.
+    [`AgentOptionsScheduleTest#unknownAttributionFallsBackWithAWarning`]
+- 검증 레벨: Unit(제어 엔드포인트는 실제 HTTP 서버로), Forked E2E(021-1)
+- 테스트로 고정하지 않은 것: `@CoversScheduled`의 `@Inherited`(하위 클래스의 테스트도 대상)와, `maxStores`를
+  넘어 강제로 밀려나는 store에서 병합하지 않는 것. 앞의 것은 JDK의 애너테이션 상속 규칙에 맡기고, 뒤의 것은
+  밀려나는 경로가 병합을 부르는 종료 경로(`closing`)를 거치지 않는 코드 구조로 보장한다(Inspection).
+  `@CoversScheduled`는 JUnit의 `ExtensionContext`를 흉내 낸 객체로 검증했다(JUnit 엔진을 띄운 검증은 아니다).
 
 #### BSA-REQ-022 — 사이드카 기록
 
@@ -260,11 +406,18 @@
 - 우선순위: Must
 - 설명: 스케줄 커버리지를 받은 테스트의 사이드카에 `scheduledRuns`(병합한 구간 수 + probe가 있는 실행 중
   실행 수), `scheduledShapes`(병합한 구간의 서로 다른 모양 수), 색인이 잘린 경우
-  `scheduledRunsTruncated=true`를 기록한다. 0이면 필드를 쓰지 않는다.
+  `scheduledRunsTruncated=true`를 기록한다. 0이면 필드를 쓰지 않는다. `scheduledRuns`는 실행 횟수가 아니라
+  구간 수다. gap 이내로 이어진 같은 모양의 실행 N번은 1로 센다. 아직 끝나지 않은 실행만 병합된 경우에는 모양이
+  정해지지 않았으므로 `scheduledShapes`가 없다.
 - 수용기준:
-  - Given 스케줄 구간을 병합한 테스트, When 사이드카를 쓰면, Then 두 수가 실제 병합과 같다.
-  - Given 아무것도 병합하지 않은 테스트, When 사이드카를 쓰면, Then 이 필드들이 없다(이전과 같은 내용).
-  - Given 메모리 색인보다 앞에서 시작한 테스트, When 병합하면, Then `scheduledRunsTruncated=true`다.
+  - 022-1: Given 모양이 다른 구간 둘이 겹친 표시한 테스트, When stop되면, Then 사이드카는 `scheduledRuns=2`,
+    `scheduledShapes=2`다. [`ScheduledAttributionTest#claimingTestGetsOverlappingRuns`,
+    `ExecWriterAttributionFieldsTest#fieldsWhenCoverageWasMerged`]
+  - 022-2: Given 아무것도 병합하지 않았고 색인도 잘리지 않은 테스트, When 사이드카를 쓰면, Then 이 필드들이
+    없다(이전과 같은 내용). [`ExecWriterAttributionFieldsTest#noFieldsWhenNothingWasMerged`]
+  - 022-3: Given 메모리 색인에서 밀려난 범위에 걸친 테스트, When 병합하면, Then 병합한 것이 없어도
+    `scheduledRunsTruncated=true`다. 그 범위 뒤에서 시작한 테스트에는 없다.
+    [`ScheduledAttributionTest#truncatedIndexIsFlagged`]
 - 검증 레벨: Unit
 
 ### 4. 리포트 시점 병합과 테스트킷
@@ -275,26 +428,56 @@
 - 우선순위: Must
 - 설명: `TraceMergeMain`에 `--test-windows <파일 또는 디렉터리>`와 `--schedule-slack-ms <ms>`(기본 0)를
   추가한다. 서비스 디렉터리의 `_scheduled/` 색인을 읽어, 각 테스트 구간과 겹치는 모양 exec를 그 서비스의
-  `<testId>.exec`에 병합한다. 옵션이 없으면 지금과 같다.
+  `<testId>.exec`에 병합한다. 옵션이 없으면 지금과 같다. 모양 exec 하나는 전부 병합되거나 전혀 병합되지
+  않는다. 색인은 JVM당 최대 1,000,000줄이므로, 구간마다 색인 전체를 보지 않는다(시작 시각으로 정렬해 이진
+  탐색한다).
 - 수용기준:
-  - Given 테스트 구간 파일과 `_scheduled/`가 있는 서비스 디렉터리, When `--test-windows`로 실행하면, Then
-    구간과 겹치는 모양만 그 테스트의 exec에 병합되고, 이미 있던 exec는 바뀌지 않고 넓어진다.
-  - Given `--test-windows` 없이 실행, When 끝나면, Then 출력이 이전과 같다.
-  - Given `--schedule-slack-ms`, When 실행하면, Then 구간이 그만큼 넓어진다.
-  - Given 없는 파일이나 숫자가 아닌 slack, When 실행하면, Then 종료 코드로 거부한다.
-  - Given 없거나 깨진 모양 exec, 형식이 틀린 구간 줄, When 병합하면, Then 건너뛰고 나머지를 병합하며 개수를
-    경고한다.
-- 검증 레벨: Unit (CLI `run` 진입점 포함)
+  - 030-1: Given 실제 에이전트가 쓴 `_scheduled/`와 실제 테스트킷이 쓴 구간 파일, When `--test-windows`로
+    실행하면, Then 그 테스트의 리포트 exec에 스케줄 잡의 클래스가 있고 테스트 자신의 코드는 들어가지 않는다.
+    [`BatchAndScheduleForkedE2E#reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow`]
+  - 030-2: Given 구간 파일과 `_scheduled/`, When 병합하면, Then 구간과 겹치는 모양만 병합된다(경계가 맞닿으면
+    겹친 것). [`ScheduledWindowMergerTest#onlyOverlappingShapesAreMerged`, `#boundariesAndSlack`,
+    `TraceMergeMainTest#testWindowsMergeScheduledRunsIntoTheTestExec`]
+  - 030-3: Given 이미 있는 리포트 exec, When 병합하면, Then 내용이 바뀌지 않고 넓어진다. `_scheduled/`만 있는
+    서비스는 리포트 디렉터리가 새로 생긴다. [`ScheduledWindowMergerTest#existingReportExecIsExtended`,
+    `TraceMergeMainTest#testWindowsMergeScheduledRunsIntoTheTestExec`]
+  - 030-4: Given `--test-windows`가 디렉터리이고 같은 testId의 구간이 여럿, When 병합하면, Then 모든 `*.tsv`를
+    읽어 합집합을 쓰고, 색인의 모든 세그먼트를 읽는다.
+    [`ScheduledWindowMergerTest#windowsOfOneTestAreAUnionAcrossSegments`]
+  - 030-5: Given `--test-windows` 없이 실행, When 끝나면, Then 출력이 이전과 같다. `_scheduled/`가 없는 서비스나
+    겹치는 실행이 없는 테스트는 아무것도 만들지 않는다.
+    [`TraceMergeMainTest#withoutTestWindowsScheduledRunsAreLeftAlone`, `ScheduledWindowMergerTest#nothingToDo`]
+  - 030-6: Given `--schedule-slack-ms`, When 실행하면, Then 구간이 양쪽으로 그만큼 넓어진다. 가장 큰 `long` 값도
+    넘침 없이 전체를 뜻한다. [`TraceMergeMainTest#scheduleSlackWidensTheWindowInServiceDirMode`,
+    `ScheduledWindowMergerTest#boundariesAndSlack`, `#theLargestSlackTakesEverything`]
+  - 030-7: Given 없는 구간 파일 경로, When 실행하면, Then 종료 코드 1이다. 숫자가 아니거나 음수인 slack, 값이
+    빠진 옵션은 종료 코드 2다. [`TraceMergeMainTest#badScheduleArgumentsAreRejected`]
+  - 030-8: Given 없거나 처음부터 읽을 수 없는 모양 exec, 형식이 틀린 구간 줄, When 병합하면, Then 건너뛰고
+    나머지를 병합하며 건너뛴 개수를 센다. [`ScheduledWindowMergerTest#missingOrCorruptShapeExecIsSkipped`,
+    `#malformedWindowLines`]
+  - 030-9: Given 앞부분은 정상이고 뒤가 깨진 모양 exec, When 병합하면, Then 그 exec의 내용은 하나도 들어가지
+    않는다. [`ScheduledWindowMergerTest#aShapeThatFailsHalfwayLeavesNothingBehind`]
+  - 030-10: Given 색인이 이미 지운 범위(`#dropped-before`)에 걸친 구간, When 병합하면, Then 그런 구간의 수를
+    세고, 남아 있는 것은 병합한다. [`ScheduledWindowMergerTest#windowBehindTheRetainedIndexIsReported`]
+  - 030-11: Given 일찍 시작해 오래 이어진 구간과 짧은 구간 수백 개가 순서 없이 섞인 색인, When 병합하면, Then
+    정렬·탐색으로 바꾼 뒤에도 겹치는 구간을 빠짐없이 찾는다.
+    [`ScheduledWindowMergerTest#aLongEarlyIntervalIsFoundAmongManyShortOnes`]
+- 검증 레벨: Forked E2E(030-1), Unit(CLI `run` 진입점 포함)
+- 테스트로 고정하지 않은 것: 건너뛴 개수가 CLI의 요약 줄에 찍히는 것(개수 자체는 030-8·030-10·031이
+  확인한다), 그리고 큰 색인에서의 소요 시간(시간을 단언하는 테스트는 실행 환경에 따라 흔들려서 넣지 않았다.
+  030-11은 결과가 맞는지만 본다).
 
 #### BSA-REQ-031 — 병합 CLI의 경로 안전
 
 - 유형: Non-functional
 - 우선순위: Must
 - 설명: 리포트 시점 병합은 `testId`와 색인의 exec 이름을 `TestKeys.isSafeExternalKey`로 검사한다. 위반한
-  줄은 건너뛰고 개수를 경고한다.
+  줄은 건너뛰고 개수를 센다.
 - 수용기준:
-  - Given `../`가 든 testId나 exec 이름, When 병합하면, Then 출력 디렉터리 밖에 아무 파일도 생기지 않고 그
-    줄은 건너뛴다.
+  - 031-1: Given `../`가 든 testId, When 구간 파일을 읽으면, Then 그 줄은 건너뛰고 리포트 디렉터리 밖에 아무
+    파일도 생기지 않는다. [`ScheduledWindowMergerTest#unsafeTestIdsAreRejectedWhenReadingWindows`]
+  - 031-2: Given `../`가 든 exec 이름이 적힌 색인, When 병합하면, Then `_scheduled/` 밖의 파일을 읽지 않고 그
+    줄은 건너뛴다. [`ScheduledWindowMergerTest#unsafeExecNameInTheIndexIsSkipped`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-032 — 테스트킷의 테스트 구간 기록
@@ -303,13 +486,21 @@
 - 우선순위: Must
 - 설명: 테스트킷은 `-Dpjacoco.test-windows=<디렉터리>`가 있으면 스케줄 귀속 대상 테스트의
   `시작<TAB>끝<TAB>testId`를 JVM별 파일 `windows-<jvm>.tsv`에 덧붙인다. 제어 URL이 없어도 동작한다.
+  구간 파일에 남는 것은 `Pjacoco.start(testId, shardId, true)`로 시작해 `Pjacoco.stop`으로 끝난 테스트뿐이다
+  (블랙박스 확장의 `@CoversScheduled`가 이 경로다). 인-프로세스 경로는 에이전트가 직접 병합하므로 구간 파일을
+  쓰지 않고, `scheduleAttribution=all`로만 대상이 된 표시하지 않은 테스트도 구간 파일에는 없다.
 - 수용기준:
-  - Given 프로퍼티와 표시한 테스트, When 테스트가 끝나면, Then 그 JVM의 파일에 한 줄이 생긴다(제어 URL이
-    없어도).
-  - Given 병렬로 도는 표시한 테스트들, When 끝나면, Then 각자 온전한 한 줄을 가지며 시작·끝이 자기 것이다.
-  - Given 탭이나 개행이 든 testId, When 끝나면, Then 쓰지 않는다.
-  - Given 프로퍼티가 없거나 표시하지 않은 테스트, When 끝나면, Then 아무것도 쓰지 않는다.
-- 검증 레벨: Unit
+  - 032-1: Given 프로퍼티와 표시한 테스트, When 테스트가 끝나면, Then 그 JVM의 파일에 한 줄이 생긴다(제어 URL이
+    없어도). 그 파일을 병합 CLI가 읽는다. [`PjacocoWindowsTest#windowIsWrittenWithoutAControlUrl`,
+    `BatchAndScheduleForkedE2E#reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow`]
+  - 032-2: Given 병렬로 도는 표시한 테스트들, When 끝나면, Then 각자 온전한 한 줄을 가지며 시작·끝이 자기 것이다.
+    [`PjacocoWindowsTest#parallelTestsWriteWholeLinesWithMatchingPairs`]
+  - 032-3: Given 탭, 개행, 캐리지 리턴이 든 testId, When 끝나면, Then 쓰지 않는다.
+    [`PjacocoWindowsTest#testIdWithATabOrNewlineIsNotWritten`]
+  - 032-4: Given 프로퍼티가 없거나 표시하지 않은 테스트, When 끝나면, Then 아무것도 쓰지 않는다. 같은 테스트를
+    두 번 stop해도 줄은 하나다. [`PjacocoWindowsTest#withoutThePropertyNoWindowIsWritten`,
+    `#stopWithoutAScheduledStartWritesNothingAndASecondStopWritesNothingMore`, `#plainTestSendsNoFlagAndWritesNoWindow`]
+- 검증 레벨: Unit, Forked E2E(032-1)
 
 ### 5. 호환과 안전
 
@@ -317,13 +508,20 @@
 
 - 유형: Non-functional
 - 우선순위: Must
-- 설명: 새 기능을 모두 끈 기본 설정에서 기존 테스트 전부가 그대로 통과한다. `HotPathGuardTest` 해시는
-  바뀌지 않는다.
+- 설명: `testKeyHeader`와 `scheduleCapture`를 쓰지 않는 설정에서 동작이 이전과 같다. 기존 테스트는
+  `KNOWN_KEYS` 개수(26 → 29)를 고정한 테스트 한 건의 기대값을 빼고는 수정 없이 통과한다. 요청·probe마다 도는
+  경로는 바뀌지 않는다(`HotPathGuardTest`의 해시가 그대로다).
 - 수용기준:
-  - Given 새 옵션을 주지 않은 에이전트, When 기존 스위트 전체를 돌리면, Then 모두 통과한다.
-  - Given 새 옵션 없이 띄운 자식 JVM, When 같은 시나리오를 돌리면, Then `_scheduled/`가 없고 스케줄·배치
+  - 040-1: Given 새 옵션을 주지 않은 에이전트, When 기존 스위트 전체를 돌리면, Then 모두 통과한다.
+    [전체 회귀: 아래 "검증 기록"의 명령. `HotPathGuardTest` 포함]
+  - 040-2: Given 두 옵션 없이 띄운 자식 JVM, When 같은 시나리오를 돌리면, Then `_scheduled/`가 없고 스케줄·배치
     커버리지가 어느 테스트에도 들어가지 않는다.
-- 검증 레벨: Forked E2E, 전체 회귀
+    [`BatchAndScheduleForkedE2E#withoutTheOptionsTheSameCoverageReachesNoTest`]
+  - 040-3: Given 스케줄 귀속이 연결되지 않은 레지스트리, When 테스트가 stop되면, Then exec와 사이드카가 이전과
+    같다. [`ScheduledAttributionTest#withoutAttributionStopIsUnchanged`]
+- 검증 레벨: Forked E2E, 전체 회귀, Unit
+- 알아 둘 것: `testKeyHeader`를 이미 쓰던 사용자는 이 버전부터 배치 리스너가 함께 위빙된다(BSA-REQ-001).
+  strict 모드에서 등록된 키가 하나도 없는 배치는 차단된다(BSA-REQ-004). 끄는 옵션은 따로 없다.
 
 #### BSA-REQ-041 — 애플리케이션으로 예외를 던지지 않음
 
@@ -332,10 +530,23 @@
 - 설명: 새 advice와 recorder는 어떤 경우에도 애플리케이션 스레드로 예외를 던지지 않는다. 위빙 실패는 경고
   후 계속한다.
 - 수용기준:
-  - Given 쓸 수 없는 출력 디렉터리, When 스케줄 실행이 끝나면, Then 잡은 예외 없이 끝난다.
-  - Given 위빙에 실패한 클래스, When 실패가 보고되면, Then 클래스당 한 번, 최대 20개 클래스까지 경고가
-    남고 보고 자체는 예외를 던지지 않는다.
+  - 041-1: Given 쓸 수 없는 출력 디렉터리, When 스케줄 실행이 끝나면, Then 잡은 예외 없이 끝난다.
+    [`ScheduledRunRecorderTest#unwritableOutputDoesNotThrow`]
+  - 041-2: Given 스케줄 위빙에 실패한 클래스, When 실패가 보고되면, Then 클래스당 한 번, 최대 20개 클래스까지 경고가
+    남고(여러 클래스가 동시에 실패해도 20개), 보고 자체는 예외를 던지지 않는다.
+    [`ScheduleWeaveFailuresTest` 4건]
+  - 041-3: Given 순회할 수 없는 배치 인자나 헤더를 읽을 수 없는 레코드, When 배치 리스너의 진입·종료 코드가
+    돌면, Then 예외를 던지지 않는다. [`MessagingBatchAdviceTest#aBatchThatCannotBeReadIsLeftAlone`]
+  - 041-4: Given 메서드·대상·잡 정보를 읽을 수 없는 스케줄 실행 객체, When 실행 이름을 만들면, Then 예외 없이
+    클래스 이름을 쓴다. 시작하지 않은 실행의 종료 호출도 아무 일 없이 끝난다. [`ScheduleAdviceNamesTest` 3건]
 - 검증 레벨: Unit
+- 범위: 클래스별 실패 경고는 스케줄 위빙에만 있다. 배치 리스너 위빙은 기존 메시징 위빙과 같은 설정이라
+  변환에 실패한 클래스를 따로 알리지 않는다(설계 7장 "다른 위빙의 같은 위험").
+- 테스트로 고정하지 않은 것: 변환에 실제로 실패하는 클래스를 만들어 "경고가 남고 애플리케이션은 계속 돈다"를
+  보는 통합 테스트. 변환을 일부러 실패시키는 타입을 안정적으로 만들기 어려워서, 보고 코드(041-2)와 그 보고
+  코드를 에이전트에 붙이는 한 줄(`.with(new WeaveFailures())`, Inspection)로 나눠 확인했다. 같은 원인(다른
+  에이전트가 덧붙인 인터페이스)으로 위빙이 통째로 빠지던 결함의 회귀는 `ScheduleWeaveIT#jobWithAnInterfaceThatHasNoClassFileIsWoven`과
+  `ScheduledRunOtelE2E`가 잡는다.
 
 #### BSA-REQ-042 — 구버전 에이전트와의 호환
 
@@ -344,53 +555,96 @@
 - 설명: 구버전 에이전트에 `claimScheduled`가 없어도 테스트킷의 인-프로세스 활성화(`isReady`/`activate`/
   `deactivate`)는 그대로 동작한다.
 - 수용기준:
-  - Given `claimScheduled`가 없는 제어 클래스, When 테스트킷이 메서드를 찾으면, Then 나머지 세 메서드는 쓸 수
-    있고 `claimScheduled` 호출은 아무 일도 하지 않는다.
-  - Given 계약 메서드(`activate` 등)가 없는 제어 클래스, When 찾으면, Then 인-프로세스 경로 전체가 꺼진다.
+  - 042-1: Given `claimScheduled`가 없는 제어 클래스, When 테스트킷이 메서드를 찾으면, Then 나머지 세 메서드는 쓸
+    수 있다. 지금의 제어 클래스에서는 넷 다 찾는다.
+    [`InProcessBridgeTest#anOlderAgentWithoutClaimScheduledKeepsItsContractMethods`, `#aCurrentAgentExposesClaimScheduled`]
+  - 042-2: Given 계약 메서드(`activate` 등)가 없는 제어 클래스, When 찾으면, Then 인-프로세스 경로 전체가 꺼진다.
+    [`InProcessBridgeTest#aMissingContractMethodStillDisablesTheBridge`]
+  - 042-3: Given 에이전트가 없는 JVM, When `claimScheduled`를 부르면, Then 아무 일도 하지 않고 예외도 없다.
+    [`InProcessBridgeTest#claimScheduledIsANoOpAndNeverThrowsWhenAbsent`]
 - 검증 레벨: Unit
+- 테스트로 고정하지 않은 것: 새 테스트킷이 보내는 `&scheduled=true`를 구버전 에이전트의 제어 엔드포인트가
+  무시한다는 것. 그 엔드포인트는 쿼리를 이름으로 꺼내 쓰고 모르는 이름은 보지 않는다(Inspection, v3.0.0의
+  `ControlEndpoint`).
 
 ## 추적 매트릭스
 
-테스트 이름은 `@DisplayName`의 `BSA-REQ-0XX:`로 대조한다. 경로 약어: `agent/src/test`는 단위,
-`agent/src/integrationTest`는 통합·포크 E2E, `agent/src/otelE2e`는 OTel 포크 E2E다.
+- 테스트는 `@DisplayName`의 `BSA-REQ-0XX:`로 찾는다. 한 테스트가 여러 요구사항을 검증하면
+  `BSA-REQ-0AA/0BB:`로 적고, 아래 건수에는 각 요구사항에 한 번씩 센다.
+- 테스트 위치: `agent/src/test`(Unit), `agent/src/integrationTest`(Integration, 그리고 `@Tag("e2e")`가 붙은
+  Forked E2E), `agent/src/otelE2e`(OTel Forked E2E), `testkit-core/src/test`, `testkit-junit5/src/test`.
+- 다시 돌리는 명령:
+  `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:otelWeaveE2e :testkit-core:test :testkit-junit5:test`.
+  `BatchAndScheduleForkedE2E`는 `:agent:e2eTest`에서, `ScheduledRunOtelE2E`는 `:agent:otelWeaveE2e`에서 돈다.
 
-| REQ-ID | 요구사항 | 수용 테스트 | Level | Status |
+| REQ-ID | 요구사항 | 수용 테스트 (건수) | Level | Status |
 |---|---|---|---|---|
-| BSA-REQ-001 | 배치 리스너 위빙 | `MessagingWeaveIT` (5건) | Integration | 🟢 green |
-| BSA-REQ-002 | 키가 하나인 배치 | `BatchAndScheduleForkedE2E`, `MessagingBatchAdviceTest` (2건) | Forked E2E, Unit | 🟢 green |
-| BSA-REQ-003 | 키가 섞인 배치의 공유 귀속 | `BatchAndScheduleForkedE2E`, `MessagingWeaveIT`, `MessagingBatchAdviceTest` (3건), `TestStoreMergeTest` (2건) | Forked E2E, Integration, Unit | 🟢 green |
-| BSA-REQ-004 | 귀속하지 않는 배치 | `MessagingBatchAdviceTest` (3건) | Unit | 🟢 green |
-| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest`, `TestStoreMergeTest` | Unit | 🟢 green |
-| BSA-REQ-006 | 중첩된 배치 리스너 | `MessagingBatchAdviceTest` | Unit | 🟢 green |
-| BSA-REQ-010 | 스케줄 진입점 위빙 | `ScheduleWeaveIT` (6건), `AgentOptionsScheduleTest` | Integration, Unit | 🟢 green |
-| BSA-REQ-011 | 실행 전용 store를 만드는 조건 | `ScheduleWeaveIT` (4건), `ScheduledRunRecorderTest` (6건) | Integration, Unit | 🟢 green |
-| BSA-REQ-012 | 레지스트리에 부담을 주지 않음 | `ScheduledRunRecorderTest` (2건), `ScheduleWeaveIT` | Unit, Integration | 🟢 green |
-| BSA-REQ-013 | 모양별 exec | `ScheduledRunRecorderTest` (3건), `ScheduleNamesTest` (3건), `ExecWriterAttributionFieldsTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-014 | 실행 구간 색인 | `ScheduledRunRecorderTest` (6건), `AgentOptionsScheduleTest` | Unit | 🟢 green |
-| BSA-REQ-015 | 모양 수 상한 | `ScheduledRunRecorderTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-016 | 실행 종료와 테스트 종료의 경합 | `ScheduledRunRecorderTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-017 | 색인 파일의 크기 제한 | `ScheduledRunRecorderTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-020 | 테스트 종료 시 병합 | `BatchAndScheduleForkedE2E`, `ScheduledRunOtelE2E`, `ScheduleWeaveIT`, `ScheduledAttributionTest` (4건) | Forked E2E, Integration, Unit | 🟢 green |
-| BSA-REQ-021 | 귀속 대상 | `ScheduledAttributionTest` (4건), `ControlEndpointTest`, `CoverageControlTest`, `AgentOptionsScheduleTest`, `PjacocoExtensionTest` (3건), `PjacocoInProcessScheduledClaimTest` (3건), `PjacocoWindowsTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-022 | 사이드카 기록 | `ScheduledAttributionTest`, `ExecWriterAttributionFieldsTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `TraceMergeMainTest` (4건), `ScheduledWindowMergerTest` (8건) | Unit | 🟢 green |
-| BSA-REQ-031 | 병합 CLI의 경로 안전 | `ScheduledWindowMergerTest` (2건) | Unit | 🟢 green |
-| BSA-REQ-032 | 테스트킷의 테스트 구간 기록 | `PjacocoWindowsTest` (3건) | Unit | 🟢 green |
-| BSA-REQ-040 | 기본 설정에서 기존 동작 유지 | `BatchAndScheduleForkedE2E`, `ScheduledAttributionTest`, 전체 회귀 | Forked E2E, 회귀 | 🟢 green |
-| BSA-REQ-041 | 애플리케이션으로 예외를 던지지 않음 | `ScheduleWeaveFailuresTest` (3건), `ScheduledRunRecorderTest` | Unit | 🟢 green |
-| BSA-REQ-042 | 구버전 에이전트와의 호환 | `InProcessBridgeTest` (4건) | Unit | 🟢 green |
+| BSA-REQ-001 | 배치 리스너 위빙 | `MessagingWeaveIT` (6) | Integration | 🟢 green |
+| BSA-REQ-002 | 키가 하나인 배치 | `BatchAndScheduleForkedE2E` (1), `MessagingBatchAdviceTest` (2) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-003 | 키가 섞인 배치의 공유 귀속 | `BatchAndScheduleForkedE2E` (1), `MessagingWeaveIT` (1), `MessagingBatchAdviceTest` (4), `TestStoreMergeTest` (2), `MetricsTest` (1) | Forked E2E, Integration, Unit | 🟢 green |
+| BSA-REQ-004 | 귀속하지 않는 배치 | `MessagingBatchAdviceTest` (3) | Unit | 🟢 green |
+| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (1), `TestStoreMergeTest` (1) | Unit | 🟢 green |
+| BSA-REQ-006 | 중첩된 배치 리스너 | `MessagingBatchAdviceTest` (1) | Unit | 🟢 green |
+| BSA-REQ-010 | 스케줄 진입점 위빙 | `ScheduleWeaveIT` (6), `AgentOptionsScheduleTest` (1) | Integration, Unit | 🟢 green |
+| BSA-REQ-011 | 실행 전용 store를 만드는 조건 | `ScheduleWeaveIT` (4), `ScheduledRunRecorderTest` (6) | Integration, Unit | 🟢 green |
+| BSA-REQ-012 | 레지스트리에 부담을 주지 않음 | `ScheduledRunRecorderTest` (2), `ScheduleWeaveIT` (1) | Unit, Integration | 🟢 green |
+| BSA-REQ-013 | 모양별 exec | `ScheduledRunRecorderTest` (3), `ScheduleNamesTest` (4), `ShapeHasherTest` (4), `ExecWriterAttributionFieldsTest` (2) | Unit | 🟢 green |
+| BSA-REQ-014 | 실행 구간 색인 | `ScheduledRunRecorderTest` (7), `AgentOptionsScheduleTest` (1) | Unit | 🟢 green |
+| BSA-REQ-015 | 모양 수 상한 | `ScheduledRunRecorderTest` (2), `MetricsTest` (1) | Unit | 🟢 green |
+| BSA-REQ-016 | 실행 종료와 테스트 종료의 경합 | `ScheduledRunRecorderTest` (2) | Unit + Inspection | 🟢 green |
+| BSA-REQ-017 | 색인 파일의 크기 제한 | `ScheduledRunRecorderTest` (2) | Unit | 🟢 green |
+| BSA-REQ-018 | 색인 쓰기 실패의 복구 | `ScheduledRunRecorderTest` (1) | Unit | 🟢 green |
+| BSA-REQ-020 | 테스트 종료 시 병합 | `BatchAndScheduleForkedE2E` (1), `ScheduledRunOtelE2E` (1), `ScheduleWeaveIT` (1), `ScheduledAttributionTest` (6) | Forked E2E, Integration, Unit | 🟢 green |
+| BSA-REQ-021 | 귀속 대상 | `ScheduledAttributionTest` (6), `IdleFlushTakesNoScheduledRunsTest` (1), `ControlEndpointTest` (1), `CoverageControlTest` (1), `AgentOptionsScheduleTest` (1), `PjacocoExtensionTest` (3), `PjacocoInProcessScheduledClaimTest` (3), `PjacocoWindowsTest` (2) | Unit | 🟢 green |
+| BSA-REQ-022 | 사이드카 기록 | `ScheduledAttributionTest` (1), `ExecWriterAttributionFieldsTest` (2), `MetricsTest` (1) | Unit | 🟢 green |
+| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (4), `ScheduledWindowMergerTest` (11) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-031 | 병합 CLI의 경로 안전 | `ScheduledWindowMergerTest` (2) | Unit | 🟢 green |
+| BSA-REQ-032 | 테스트킷의 테스트 구간 기록 | `BatchAndScheduleForkedE2E` (1), `PjacocoWindowsTest` (5) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-040 | 기본 설정에서 기존 동작 유지 | `BatchAndScheduleForkedE2E` (1), `ScheduledAttributionTest` (1), 전체 회귀 | Forked E2E, 회귀, Unit | 🟢 green |
+| BSA-REQ-041 | 애플리케이션으로 예외를 던지지 않음 | `ScheduleWeaveFailuresTest` (4), `ScheduleAdviceNamesTest` (3), `MessagingBatchAdviceTest` (1), `ScheduledRunRecorderTest` (1) | Unit | 🟢 green |
+| BSA-REQ-042 | 구버전 에이전트와의 호환 | `InProcessBridgeTest` (4) | Unit | 🟢 green |
 
-Coverage: 23/23 green (100%) — 대상: Must 23건. Should/Could/Won't 없음, 연기한 항목 없음.
+Coverage: 24/24 green (100%) — 대상: Must 24건. Should/Could/Won't 없음, 연기한 항목 없음.
+수용기준 단위로는 위 목록의 모든 기준에 테스트가 적혀 있고, 테스트로 고정하지 않은 부분은 각 요구사항의 "테스트로
+고정하지 않은 것"에 이유와 함께 적었다.
 
-상태의 근거는 2026-12-22에 `testseam/pjacoco` main(v3.0.0) 위로 rebase한 브랜치에서 돌린 결과다(JDK 11).
-`ScheduledRunOtelE2E`는 CI 기본 작업에 들어 있지 않은 `:agent:otelWeaveE2e` 태스크로 돌며, OpenTelemetry
-javaagent jar가 있어야 한다. jar가 없으면 건너뛴다.
+## 검증 기록
 
-## 알려진 한계 (요구사항이 아닌 것)
+위 상태는 아래 실행의 결과다.
 
-설계 7장에 있다. 이 사이클의 요구사항에 넣지 않은 것은 다음과 같다.
+- 브랜치: `feat/batch-scheduled-attribution`, `testseam/pjacoco` main `daf0ffe`(v3.0.0) 위. 날짜 2026-12-22.
+- 환경: macOS, JDK 11.0.20(Amazon Corretto), Gradle 8.10.2. OpenTelemetry javaagent 2.11.0.
+- 명령: `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:e2eJakartaTest :agent:e2eCondyTest
+  :agent:otelWeaveE2e :testkit-core:test :testkit-junit4:test :testkit-junit5:test :testkit-restassured:test
+  :legacy-relocation:check -PcondyRelease=11`.
+- `ScheduledRunOtelE2E`는 건너뛰지 않고 실제로 돌아 통과했다. 이 테스트는 OpenTelemetry javaagent jar가
+  `agent/build/otel-agent/opentelemetry-javaagent.jar`에 있어야 돌고, 없으면 건너뛴다. CI 기본 작업에는 들어
+  있지 않다(기존 `OtelWeaveE2E`와 같은 방식). 그래서 020-6은 CI가 아니라 로컬 실행으로 확인한 상태다.
+- 테스트 수와 이 브랜치에서 돌리지 못한 것은 PR 본문에 적는다.
 
-- `TaskScheduler`에 `Runnable`을 직접 등록하는 스케줄 작업, `java.util.Timer`의 `TimerTask`는 잡지 않는다.
-- Quartz가 `execute` 전에 하는 잡 객체 생성과 속성 주입은 잡지 않는다.
-- Gradle·Maven 플러그인에는 새 옵션 3개를 넣지 않았다(두 플러그인은 `testKeyHeader` 같은 고급 옵션도
-  다루지 않는다). 에이전트 옵션 문자열로 준다.
+## 요구사항으로 올리지 않은 것
+
+**범위 밖(비목표와 한계).** 전체 목록은 설계 2장과 7장에 있다. 요약하면 다음은 이 사이클에서 하지 않는다.
+
+- 나가는 메시지에 헤더를 심는 일, 직접 `KafkaConsumer.poll()`을 도는 코드, Spring Cloud Stream, 리액티브 소비자.
+- `ScheduledExecutorService`, `TaskScheduler`에 `Runnable`을 직접 등록하는 스케줄 작업, `java.util.Timer`의
+  `TimerTask`, 리액티브·코루틴 `@Scheduled`. 스케줄 실행이 다른 스레드로 넘긴 작업.
+- Quartz가 `execute` 전에 하는 잡 객체 생성과 속성 주입.
+- 테스트 구간이 끝난 뒤에 도는 실행. 여러 테스트의 데이터를 한 번에 처리하는 잡은 구간이 겹친 표시한 테스트
+  모두에 붙는다.
+- Gradle·Maven 플러그인의 새 옵션 3개(두 플러그인은 `testKeyHeader` 같은 고급 옵션도 다루지 않는다). 에이전트
+  옵션 문자열로 준다.
+- 확인하지 않은 조합: Spring Framework 6.2, Quartz + Spring 6.1, 실제 브로커를 거친 배치 리스너.
+
+**요구사항으로 올리지 않은 설계 동작.** 설계에 있고 구현돼 있지만 따로 요구사항으로 두지 않았다.
+
+- `Pjacoco.start(testId, shardId, boolean)` 공개 API와, 인자 2개짜리가 `false`로 넘기는 것(BSA-REQ-021·032의
+  수단이다).
+- 종료 훅의 순서(reaper → 색인 flush 스레드 → 부분 덤프 → recorder 닫기 → 진단 → aggregate). 종료 때 색인이
+  디스크에 남는다는 결과는 `BatchAndScheduleForkedE2E`가 확인한다.
+- main 소스의 Java 8 호환, 에이전트 main에 Spring·Kafka·AMQP·Quartz 의존을 더하지 않는 것(계획의 전역 제약.
+  빌드 설정과 `javac --release 8` 확인으로 본다).
+- 에이전트 안 병합의 소요 시간. 테스트 하나가 닫힐 때 메모리 색인(최대 65,536구간)을 락을 잡고 한 번 훑는다.
+  구간 하나의 비교는 정수 비교 두 번이라 요구사항으로 두지 않았다. 고른 모양을 store에 합치는 일은 락 밖에서
+  한다.
+- 모양이 메모리에서 차지하는 크기. 상한은 개수(1,024)뿐이다(설계 7장).

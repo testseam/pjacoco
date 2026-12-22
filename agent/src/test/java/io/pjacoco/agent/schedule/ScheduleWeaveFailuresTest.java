@@ -75,6 +75,34 @@ class ScheduleWeaveFailuresTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-041: the cap holds when many classes fail at the same time")
+    void theCapHoldsUnderConcurrency() throws Exception {
+        final AgentBuilder.Listener listener = listenerOf(new ScheduleInboundActivator(null));
+        final int threads = 16;
+        final java.util.concurrent.CyclicBarrier together = new java.util.concurrent.CyclicBarrier(threads);
+        Thread[] workers = new Thread[threads];
+        for (int t = 0; t < threads; t++) {
+            final int id = t;
+            workers[t] = new Thread(new Runnable() {
+                public void run() {
+                    try {
+                        together.await();
+                    } catch (Exception e) {
+                        return;
+                    }
+                    for (int i = 0; i < 50; i++) {
+                        listener.onError("com.example.T" + id + "Job" + i, null, null, false, new RuntimeException("x"));
+                    }
+                }
+            });
+        }
+        for (Thread w : workers) w.start();
+        for (Thread w : workers) w.join(30000);
+
+        assertEquals(ScheduleInboundActivator.MAX_REPORTED, warnings().size());
+    }
+
+    @Test
     @DisplayName("BSA-REQ-041: with the agent log the warning goes through it (same text)")
     void theAgentLogIsUsedWhenPresent() throws Exception {
         AgentBuilder.Listener listener =

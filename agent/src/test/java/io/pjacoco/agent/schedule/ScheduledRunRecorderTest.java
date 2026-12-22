@@ -272,6 +272,40 @@ class ScheduledRunRecorderTest {
         assertEquals(1, indexLines().size());
     }
 
+    @Test
+    @DisplayName("BSA-REQ-018: index rows whose write failed are written by a later flush")
+    void failedIndexWriteIsRetried() throws Exception {
+        ScheduledRunRecorder r = recorder(0L, 1024, 65536, 125000, 8);
+        run(r, JOB, 1000, 1010, 0);
+        r.flushIndex();                                   // the exec and the first row are on disk
+        assertEquals(1, indexLines().size());
+
+        // the index file becomes unwritable (a directory where the segment file must be)
+        Path segment = files("runs-*.tsv").get(0);
+        Path aside = segment.resolveSibling("aside.tmp");
+        Files.move(segment, aside);
+        Files.createDirectory(segment);
+        run(r, JOB, 5000, 5010, 0);                       // same shape, a new interval
+        r.flushIndex();                                   // fails, must not throw
+
+        Files.delete(segment);
+        Files.move(aside, segment);
+        r.flushIndex();
+
+        List<String> lines = indexLines();
+        assertEquals(2, lines.size(), lines.toString());
+        assertTrue(lines.get(1).startsWith("5000\t5010\t"), lines.toString());
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-014: the largest gap coalesces instead of overflowing")
+    void theLargestGapStillCoalesces() throws Exception {
+        ScheduledRunRecorder r = recorder(Long.MAX_VALUE, 1024, 65536, 125000, 8);
+        run(r, JOB, 1000, 1010, 0);
+        run(r, JOB, 900000, 900010, 0);
+        assertEquals(1, r.intervalCount());
+    }
+
     // ---- intervals (BSA-REQ-014) ---------------------------------------------------------------
 
     @Test

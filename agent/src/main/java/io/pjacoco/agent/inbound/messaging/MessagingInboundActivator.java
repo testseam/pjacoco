@@ -98,8 +98,12 @@ public final class MessagingInboundActivator implements InboundActivator {
                 .and(takesArgument(0, messages));
     }
 
-    /** Spring Kafka listener root: batch listeners take a {@code List} (or {@code ConsumerRecords}). */
-    static final String KAFKA_LISTENER = "org.springframework.kafka.listener.GenericMessageListener";
+    /**
+     * Root of the Spring Kafka batch listener interfaces (plain, acknowledging, consumer-aware, both).
+     * It is the type the listener container itself tests to decide whether to hand over a batch, so a
+     * record listener that merely has an {@code onMessage(List)} overload is not taken for one.
+     */
+    static final String KAFKA_BATCH_LISTENER = "org.springframework.kafka.listener.BatchMessageListener";
     /** Spring AMQP batch listeners: {@code onMessageBatch(List<Message>[, Channel])}. */
     static final String[] AMQP_BATCH_LISTENERS = {
             "org.springframework.amqp.core.BatchMessageListener",
@@ -112,7 +116,7 @@ public final class MessagingInboundActivator implements InboundActivator {
      * a batch listener of that library, so an unrelated {@code onMessage(List)} is left alone.
      */
     static ElementMatcher.Junction<MethodDescription> batchMethods(TypeDescription type) {
-        boolean kafka = failSafe(hasSuperType(named(KAFKA_LISTENER))).matches(type);
+        boolean kafka = failSafe(hasSuperType(named(KAFKA_BATCH_LISTENER))).matches(type);
         boolean amqp = failSafe(hasSuperType(named(AMQP_BATCH_LISTENERS[0])
                 .or(named(AMQP_BATCH_LISTENERS[1])))).matches(type);
         ElementMatcher.Junction<MethodDescription> methods = net.bytebuddy.matcher.ElementMatchers.none();

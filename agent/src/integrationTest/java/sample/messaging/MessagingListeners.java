@@ -103,4 +103,11 @@ public final class MessagingListeners {
         @Override public void onMessage(javax.jms.Message message) { }
         public void onMessage(java.util.List<ConsumerRecord<String, String>> data) { capture(); }
     }
+
+    /** A Kafka RECORD listener: the container never hands it a batch, so its {@code List} overload is not one. */
+    public static final class KafkaRecordListenerWithListOverload
+            implements org.springframework.kafka.listener.MessageListener<String, String> {
+        @Override public void onMessage(ConsumerRecord<String, String> data) { }
+        public void onMessage(java.util.List<ConsumerRecord<String, String>> data) { capture(); }
+    }
 }

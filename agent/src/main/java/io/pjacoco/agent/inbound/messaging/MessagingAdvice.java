@@ -171,12 +171,22 @@ public final class MessagingAdvice {
             if (shared != null) {
                 SHARED_IN_PROGRESS.remove();
                 Map<Long, io.pjacoco.agent.store.ClassProbes> snapshot = shared.snapshot();
+                TestStoreRegistry reg = registry;
                 for (TestStore target : (TestStore[]) state[SHARED_TARGETS]) {
                     // false: the test closed during the call and already took what was recorded so far
-                    if (target.detachLiveSource(shared)) {
-                        target.mergeFrom(snapshot);
-                        target.recordSharedBatch();
-                    }
+                    if (!target.detachLiveSource(shared)) continue;
+                    TestStore into = target;
+                    try {
+                        // The store can have left the registry without closing (the test was retried, or
+                        // a store that looked idle during the batch was evicted). Merging into it would
+                        // lose the batch, so take the store the registry holds for that test now.
+                        if (reg != null && reg.peek(target.testId()) != target) {
+                            TestStore current = reg.active(target.testId(), "header");
+                            if (current != null) into = current;
+                        }
+                    } catch (Throwable ignored) { }
+                    into.mergeFrom(snapshot);
+                    into.recordSharedBatch();
                 }
             }
         } catch (Throwable ignored) { }

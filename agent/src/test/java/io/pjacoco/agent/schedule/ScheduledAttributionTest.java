@@ -206,7 +206,7 @@ class ScheduledAttributionTest {
     }
 
     @Test
-    @DisplayName("BSA-REQ-021: at shutdown a tracer store takes nothing even with scheduleAttribution=all")
+    @DisplayName("BSA-REQ-020/021: at shutdown with scheduleAttribution=all a control-started test takes the runs, a tracer store nothing")
     void shutdownDumpSkipsTracerStoresButCoversControlStartedTests() throws Exception {
         wire(true, true);
         now.set(2000);
@@ -222,6 +222,21 @@ class ScheduledAttributionTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-020/021: at shutdown by default only a test that claimed takes the runs")
+    void shutdownDumpUnderOptinCoversOnlyClaimingTests() throws Exception {
+        startTest("Claimed", 2000, true);
+        startTest("Unclaimed", 2000, false);
+        registry.peek("Unclaimed").record(TEST_CLASS, "com/example/TestedCode", 0, 2);
+        scheduledRun(JOB, 2100, 2110, 0);
+        now.set(5000);
+
+        registry.dumpRemainingAsPartial();
+
+        assertTrue(jobProbes("Claimed")[0], "a claiming test still running at shutdown gets the run");
+        assertNull(jobProbes("Unclaimed"), "started through the control plane, but it did not claim");
+    }
+
+    @Test
     @DisplayName("BSA-REQ-040: without schedule capture a stop writes what it wrote before")
     void withoutAttributionStopIsUnchanged() throws Exception {
         registry.setScheduleAttribution(null);
@@ -234,6 +249,7 @@ class ScheduledAttributionTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-021: a claim for a test that is not running is refused")
     void claimScheduledOnAnUnknownTestIsRefused() {
         assertFalse(registry.claimScheduled("nobody"));
         assertFalse(registry.claimScheduled(null));

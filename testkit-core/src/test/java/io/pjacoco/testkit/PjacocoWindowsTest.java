@@ -112,6 +112,7 @@ class PjacocoWindowsTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-032: without the property no window is written")
     void withoutThePropertyNoWindowIsWritten() throws Exception {
         Pjacoco.start("com.x.T#m", null, true);
         Pjacoco.stop("com.x.T#m", "passed");
@@ -119,6 +120,7 @@ class PjacocoWindowsTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-032: a stop without a scheduled start writes nothing, a second stop nothing more")
     void stopWithoutAScheduledStartWritesNothingAndASecondStopWritesNothingMore() throws Exception {
         System.setProperty(Pjacoco.TEST_WINDOWS_PROPERTY, tmp.toString());
         Pjacoco.stop("com.x.Never#started", "passed");

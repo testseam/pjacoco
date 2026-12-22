@@ -170,4 +170,42 @@ class BatchAndScheduleForkedE2E {
         assertFalse(Files.exists(out.resolve("_scheduled")), "nothing is captured when scheduleCapture is off");
         assertTrue(classes(out.resolve("aggregate.exec")).contains(P + "SerialSchedWork"), "the code did run");
     }
+
+    @Test
+    @DisplayName("BSA-REQ-030/032: the report-time merge takes what a real agent and the real testkit wrote")
+    void reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow(@TempDir Path tmp) throws Exception {
+        Path out = tmp.resolve("cov-report");
+        Path windows = tmp.resolve("windows");
+        String testId = "ReportIT#scheduled";
+        String before = System.getProperty(io.pjacoco.testkit.Pjacoco.TEST_WINDOWS_PROPERTY);
+        System.setProperty(io.pjacoco.testkit.Pjacoco.TEST_WINDOWS_PROPERTY, windows.toString());
+        try {
+            // No control URL in this JVM: the testkit only records the window, as in tracer mode.
+            io.pjacoco.testkit.Pjacoco.start(testId, null, true);
+            runChild(out, tmp, ",scheduleCapture=true");
+            io.pjacoco.testkit.Pjacoco.stop(testId, "passed");
+        } finally {
+            if (before == null) System.clearProperty(io.pjacoco.testkit.Pjacoco.TEST_WINDOWS_PROPERTY);
+            else System.setProperty(io.pjacoco.testkit.Pjacoco.TEST_WINDOWS_PROPERTY, before);
+            io.pjacoco.testkit.Pjacoco.clearCurrentTestId();
+        }
+        List<Path> windowFiles = list(windows, "windows-*.tsv");
+        assertEquals(1, windowFiles.size(), "one window file for this test JVM");
+        List<String> lines = Files.readAllLines(windowFiles.get(0), StandardCharsets.UTF_8);
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).endsWith("\t" + testId), lines.get(0));
+
+        Path map = tmp.resolve("trace-map.properties");
+        Files.write(map, new byte[0]);
+        Path report = tmp.resolve("report");
+        int code = io.pjacoco.agent.output.TraceMergeMain.run(new String[] {
+            "--service-dir", "svc=" + out, "--map", map.toString(), "--report", report.toString(),
+            "--test-windows", windows.toString()});
+
+        assertEquals(0, code);
+        Set<String> merged = classes(report.resolve("svc").resolve(testId + ".exec"));
+        assertTrue(merged.contains(P + "SerialSchedWork"), merged.toString());
+        assertTrue(merged.contains(P + "ParSchedWork"), merged.toString());
+        assertFalse(merged.contains(P + "SerialTestWork"), "only scheduled runs are merged by window: " + merged);
+    }
 }

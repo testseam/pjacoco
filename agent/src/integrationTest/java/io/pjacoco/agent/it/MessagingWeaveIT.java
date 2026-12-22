@@ -236,4 +236,12 @@ class MessagingWeaveIT {
         new MessagingListeners.JmsListenerWithListOverload().onMessage(kafkaBatch("KafkaIT#notbatch"));
         assertNull(seen.get(), "no context was set for it");
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-001: a List overload on a Kafka record listener is not a batch")
+    void listOverloadOnAKafkaRecordListenerIsNotWoven() {
+        registry.start("KafkaIT#recordlist", null, null);
+        new MessagingListeners.KafkaRecordListenerWithListOverload().onMessage(kafkaBatch("KafkaIT#recordlist"));
+        assertNull(seen.get(), "a record listener is never given a batch by the container");
+    }
 }
