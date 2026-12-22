@@ -240,6 +240,29 @@ class MessagingBatchAdviceTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-005: a test retried and then stopped during a shared batch is written with the batch so far")
+    void aRetriedTestThatStopsBeforeTheBatchEndsStillGetsTheBatch() throws Exception {
+        registry.start("A", null, null);
+        registry.start("B", null, null);
+
+        Object[] state = MessagingAdvice.activateBatch(Arrays.asList(rec("A"), rec("B")));
+        probe(0);
+        registry.start("A", null, null);    // A is retried: a new store takes its place
+        TestStore secondAttempt = registry.peek("A");
+        registry.stop("A", "passed");       // ... and the new attempt ends before the batch does
+        probe(3);
+        MessagingAdvice.deactivateBatch(state);
+
+        ExecFileLoader onDisk = new ExecFileLoader();
+        onDisk.load(dir.resolve("A.exec").toFile());
+        boolean[] written = onDisk.getExecutionDataStore().get(CLASS_ID).getProbes();
+        assertTrue(written[0], "the batch went on to the new attempt and was written at its stop");
+        assertFalse(written[3], "what the batch did after that stop is not A's any more");
+        assertEquals(1, secondAttempt.sharedBatches(), "counted once");
+        assertTrue(hit(registry.peek("B"), 0) && hit(registry.peek("B"), 3));
+    }
+
+    @Test
     @DisplayName("BSA-REQ-006: a batch listener nested in a shared call changes nothing")
     void nestedBatchCallInsideASharedCallIsANoOp() {
         registry.start("A", null, null);

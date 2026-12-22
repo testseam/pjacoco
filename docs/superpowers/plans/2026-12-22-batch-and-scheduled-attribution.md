@@ -293,7 +293,7 @@ public void close()
 - `ScheduledRunRecorderTest`: 색인 쓰기 재시도, 닫힌 뒤의 `begin`, 가장 큰 gap, 문서의 상한 값.
 - `ScheduledWindowMergerTest`: 중간에 깨진 모양 exec, 정렬·탐색, 가장 큰 slack.
 - `MessagingWeaveIT`: Kafka 레코드 리스너의 `List` 오버로드. `MessagingBatchAdviceTest`: 교체된 store, 읽을 수
-  없는 배치. `EvictionDuringSharedBatchTest`: 공유 배치 중 축출(BSA-REQ-005).
+  없는 배치. `EvictionDuringSharedBatchTest`, `SharedBatchEndVersusCloseTest`: 공유 배치 중 축출, 배치 종료와 store 종료의 경합(BSA-REQ-005).
 
 ### 과제 12: 문서
 

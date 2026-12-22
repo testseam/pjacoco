@@ -135,6 +135,14 @@
     [`EvictionDuringSharedBatchTest#reaperEvictionTakesTheBatchSoFar`]
   - 005-3: Given 같은 상황, When store 수 상한 때문에 밀려나면, Then 밀려날 때 쓴 exec에 그때까지의 배치 기록이
     있다. [`EvictionDuringSharedBatchTest#capEvictionTakesTheBatchSoFar`]
+  - 005-4: Given 배치가 끝나 그 기록을 store에 합치는 중, When 같은 순간에 store가 닫히면(stop, 축출), Then
+    닫는 쪽이 합치기가 끝나기를 기다리고, 그 뒤에 쓰는 exec에 배치 기록이 있으며 한 번만 센다.
+    [`SharedBatchEndVersusCloseTest#closingWaitsForABatchEndInProgress`]
+  - 005-5: Given 이미 닫힌 store, When 배치가 끝나면, Then 더 합치지 않고 다시 세지 않는다.
+    [`SharedBatchEndVersusCloseTest#aBatchEndAfterTheCloseIsANoOp`]
+  - 005-6: Given 섞인 배치를 처리하는 동안 재시도된 테스트, When 새 시도가 배치보다 먼저 stop되면, Then 그 exec에
+    stop 시점까지의 배치 기록이 있고 한 번만 센다(진행 중인 배치는 재시도 때 새 store로 넘어간다).
+    [`MessagingBatchAdviceTest#aRetriedTestThatStopsBeforeTheBatchEndsStillGetsTheBatch`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-006 — 중첩된 배치 리스너
@@ -590,7 +598,7 @@
 | BSA-REQ-002 | 키가 하나인 배치 | `BatchAndScheduleForkedE2E` (1), `MessagingBatchAdviceTest` (2) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-003 | 키가 섞인 배치의 공유 귀속 | `BatchAndScheduleForkedE2E` (1), `MessagingWeaveIT` (1), `MessagingBatchAdviceTest` (4), `TestStoreMergeTest` (2), `MetricsTest` (1) | Forked E2E, Integration, Unit | 🟢 green |
 | BSA-REQ-004 | 귀속하지 않는 배치 | `MessagingBatchAdviceTest` (3) | Unit | 🟢 green |
-| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (1), `TestStoreMergeTest` (1), `EvictionDuringSharedBatchTest` (2) | Unit | 🟢 green |
+| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (2), `TestStoreMergeTest` (1), `EvictionDuringSharedBatchTest` (2), `SharedBatchEndVersusCloseTest` (2) | Unit | 🟢 green |
 | BSA-REQ-006 | 중첩된 배치 리스너 | `MessagingBatchAdviceTest` (1) | Unit | 🟢 green |
 | BSA-REQ-010 | 스케줄 진입점 위빙 | `ScheduleWeaveIT` (6), `AgentOptionsScheduleTest` (1) | Integration, Unit | 🟢 green |
 | BSA-REQ-011 | 실행 전용 store를 만드는 조건 | `ScheduleWeaveIT` (4), `ScheduledRunRecorderTest` (6) | Integration, Unit | 🟢 green |

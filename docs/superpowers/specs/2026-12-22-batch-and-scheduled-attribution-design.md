@@ -428,8 +428,8 @@ close():                                                      // 종료 훅
   `_scheduled/`로 간다. 넘겨받을 때 그 trace store가 비어 있었으면 레지스트리에서 빠지므로, 실행이 끝난 뒤 같은
   scope에서 이어지는 코드는 컨텍스트 없이 돌아 드롭으로 집계된다.
 - **공유 귀속 중 stop:** 섞인 배치를 처리하는 도중 stop된 테스트는 stop 시점까지의 probe만 받는다.
-- **공유 귀속 중 store 교체·축출:** 배치를 처리하는 동안 대상 테스트가 재시도되어 store가 바뀌면, 배치가
-  끝날 때 레지스트리가 그 테스트로 들고 있는 새 store에 병합한다. store가 축출되면(조용한 store를 걷어 가는
+- **공유 귀속 중 store 교체·축출:** 배치를 처리하는 동안 대상 테스트가 재시도되어 store가 바뀌면, 진행 중인
+  배치는 새 store로 넘어가 거기에 병합된다(첫 시도의 store는 지금처럼 버려진다). store가 축출되면(조용한 store를 걷어 가는
   reaper, store 수 상한) stop 때와 같이 축출 시점까지의 기록만 받는다.
 - **모양이 차지하는 메모리:** 모양마다 지나간 클래스의 probe 배열을 JVM이 끝날 때까지 메모리에 둔다(최대
   1,024개 모양). 기본값 `includes=*`에서 잡 한 번이 수천 클래스를 지나고 실행마다 조금씩 달라지면 수백 MB가 될
@@ -590,7 +590,7 @@ rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구�
 | 요구사항명세 | Claude Fable | 조건부 승인 |
 | 요구사항명세 | GPT Sol | 조건부 승인 |
 | 요구사항명세 | Gemini Carbon(Neon 시간 초과 뒤 폴백) | 수정 필요. 고쳐 쓰기 전의 판을 읽어, 지적 대부분은 이미 반영된 뒤였다 |
-| 리뷰 반영으로 고친 코드(이 표의 수정분) | GPT Terra | 수정 필요(지적 2건: 1건 반영, 1건 기각) |
+| 리뷰 반영으로 고친 코드(이 표의 수정분) | GPT Terra | 1회차: 수정 필요(지적 2건: 1건 반영, 1건 기각). 2회차(1회차 반영분): 수정 필요(지적 1건, 반영). 3회차(2회차 반영분): 수정 필요(지적 1건, 반영). 4회차(3회차 반영분): 수정 필요(지적 1건, 기각) |
 
 | 항목 | 지적한 리뷰어 | 처리 | 반영 위치 / 기각 근거 |
 |---|---|---|---|
@@ -616,4 +616,7 @@ rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구�
 | 리포트 exec에 이미 있는 클래스에 모양을 더할 때 `ExecutionDataStore.put`이 기존 probe를 덮어씀 | 수정분 리뷰(GPT Terra) | **기각** | JaCoCo의 `put`은 같은 클래스 id가 있으면 OR 병합한다. 같은 클래스에 서로 다른 probe를 둔 테스트(`ScheduledWindowMergerTest#sameClassInTheReportAndTheShapeIsOred`)를 추가해 확인했고 통과한다 |
 | 배치가 끝날 때 `detachLiveSource`가 false여도 병합해 두 번 셈 | Gemini 자리 폴백(GLM-5) | **기각** | 코드는 false이면 그 대상을 건너뛴다(`continue`) |
 | `SHARED_IN_PROGRESS`를 finally에서 지워야 함 | Gemini 자리 폴백(GLM-5) | **기각** | 공유 분기의 첫 문장에서 지우고, 그 앞에는 예외를 던질 코드가 없다 |
+| 배치 종료가 "출처 떼기"와 "합치기" 사이에 있을 때 store가 닫히면 배치 기록 없이 써짐(stop·축출 모두) | 수정분 리뷰 2회차(GPT Terra) | 반영 | 떼기·합치기·세기를 store의 닫힘과 한 단계로 묶었다(`TestStore.completeLiveSource`). 요구사항 005-4, 005-5. `SharedBatchEndVersusCloseTest`(합치기를 락 밖으로 뺀 변형에서 실패하는 것을 확인) |
+| 재시도로 바뀐 store가 배치 종료 직전에 닫히면 배치 기록이 어디에도 남지 않음 | 수정분 리뷰 3회차(GPT Terra) | 반영 | 재시도로 store를 바꿀 때 진행 중인 배치를 새 store로 넘긴다(새 store가 보이기 전에). 배치 종료는 넘겨받은 store에서 마무리한다. 요구사항 005-6. `MessagingBatchAdviceTest#aRetriedTestThatStopsBeforeTheBatchEndsStillGetsTheBatch` |
+| 재시도로 store를 바꾸는 바로 그 순간(넘기기와 새 store 공개 사이)에 배치가 끝나면, 배치가 끝날 때가 아니라 새 store가 닫힐 때 병합됨 | 수정분 리뷰 4회차(GPT Terra) | **기각** | 커버리지는 빠지지 않는다. 배치는 새 store에 붙은 채로 남고, 그 store가 닫힐 때(stop, 축출, 종료 덤프) 한 번 병합되고 한 번 세어진다. exec는 어차피 닫힐 때 써지므로 디스크의 결과는 같다. 이 순간까지 맞추려면 배치가 끝날 때마다 리스너 스레드가 레지스트리 락을 잡아야 한다 |
 

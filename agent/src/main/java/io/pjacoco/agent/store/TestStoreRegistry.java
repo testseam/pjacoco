@@ -107,6 +107,14 @@ public final class TestStoreRegistry {
             for (int i = 0; i < n; i++) store.incrementRetry();
             metrics.retriesOverwritten.incrementAndGet();
             log.warn("retry", "retry overwrite testId=" + testId + " retryCount=" + n);
+            try {
+                // A shared batch still running for the attempt that is being replaced goes on to the
+                // new one. Done before the new store is visible, so nothing can close it meanwhile.
+                TestStore replaced = stores.get(testId);
+                if (replaced != null) replaced.handOverLiveSourcesTo(store);
+            } catch (Throwable t) {
+                metrics.swallowedExceptions.incrementAndGet();
+            }
         }
         stores.put(testId, store);
         enforceCap();
