@@ -15,6 +15,7 @@ import io.pjacoco.agent.store.TestStoreRegistry;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -71,6 +72,7 @@ class CoverageControlTest {
 
     // BSA-REQ-021: the in-JVM opt-in for scheduled-run coverage
     @Test
+    @DisplayName("BSA-REQ-021: claimScheduled marks the active test and ignores everything else")
     void claimScheduledMarksTheActiveTestAndIgnoresEverythingElse(@TempDir Path dir) {
         CoverageControl.claimScheduled("T1");                 // unbound: must not throw
         TestStoreRegistry reg = registry(dir);
