@@ -124,11 +124,17 @@
 - 유형: Functional
 - 우선순위: Must
 - 설명: 공유 귀속 중에 대상 테스트가 stop되면, stop 시점까지 임시 store에 쌓인 probe를 그 테스트에 병합한
-  뒤 flush한다. 같은 배치가 한 테스트에 두 번 집계되지 않는다.
+  뒤 flush한다. 같은 배치가 한 테스트에 두 번 집계되지 않는다. store가 stop이 아니라 축출로 레지스트리를
+  떠날 때도 같다.
 - 수용기준:
   - 005-1: Given A·B가 섞인 배치를 처리 중, When A가 stop되면, Then A의 exec에 그때까지의 기록이 있고, 배치가
     끝난 뒤에도 A의 `sharedBatches`는 1이다. [`MessagingBatchAdviceTest#testStoppedDuringASharedBatch`,
     `TestStoreMergeTest#absorbThenDetachDoesNotCountTwice`]
+  - 005-2: Given 섞인 배치를 처리 중인 테스트의 store, When 조용하다고 판단돼 reaper가 마지막으로 쓰고 걷어
+    가면, Then 그 exec에 그때까지의 배치 기록이 있고, 배치가 끝날 때 그 store에 다시 병합하지 않는다.
+    [`EvictionDuringSharedBatchTest#reaperEvictionTakesTheBatchSoFar`]
+  - 005-3: Given 같은 상황, When store 수 상한 때문에 밀려나면, Then 밀려날 때 쓴 exec에 그때까지의 배치 기록이
+    있다. [`EvictionDuringSharedBatchTest#capEvictionTakesTheBatchSoFar`]
 - 검증 레벨: Unit
 
 #### BSA-REQ-006 — 중첩된 배치 리스너
@@ -438,8 +444,9 @@
   - 030-2: Given 구간 파일과 `_scheduled/`, When 병합하면, Then 구간과 겹치는 모양만 병합된다(경계가 맞닿으면
     겹친 것). [`ScheduledWindowMergerTest#onlyOverlappingShapesAreMerged`, `#boundariesAndSlack`,
     `TraceMergeMainTest#testWindowsMergeScheduledRunsIntoTheTestExec`]
-  - 030-3: Given 이미 있는 리포트 exec, When 병합하면, Then 내용이 바뀌지 않고 넓어진다. `_scheduled/`만 있는
-    서비스는 리포트 디렉터리가 새로 생긴다. [`ScheduledWindowMergerTest#existingReportExecIsExtended`,
+  - 030-3: Given 이미 있는 리포트 exec, When 병합하면, Then 내용이 바뀌지 않고 넓어진다(같은 클래스가 양쪽에
+    있으면 probe를 OR한다). `_scheduled/`만 있는 서비스는 리포트 디렉터리가 새로 생긴다.
+    [`ScheduledWindowMergerTest#existingReportExecIsExtended`, `#sameClassInTheReportAndTheShapeIsOred`,
     `TraceMergeMainTest#testWindowsMergeScheduledRunsIntoTheTestExec`]
   - 030-4: Given `--test-windows`가 디렉터리이고 같은 testId의 구간이 여럿, When 병합하면, Then 모든 `*.tsv`를
     읽어 합집합을 쓰고, 색인의 모든 세그먼트를 읽는다.
@@ -583,7 +590,7 @@
 | BSA-REQ-002 | 키가 하나인 배치 | `BatchAndScheduleForkedE2E` (1), `MessagingBatchAdviceTest` (2) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-003 | 키가 섞인 배치의 공유 귀속 | `BatchAndScheduleForkedE2E` (1), `MessagingWeaveIT` (1), `MessagingBatchAdviceTest` (4), `TestStoreMergeTest` (2), `MetricsTest` (1) | Forked E2E, Integration, Unit | 🟢 green |
 | BSA-REQ-004 | 귀속하지 않는 배치 | `MessagingBatchAdviceTest` (3) | Unit | 🟢 green |
-| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (1), `TestStoreMergeTest` (1) | Unit | 🟢 green |
+| BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (1), `TestStoreMergeTest` (1), `EvictionDuringSharedBatchTest` (2) | Unit | 🟢 green |
 | BSA-REQ-006 | 중첩된 배치 리스너 | `MessagingBatchAdviceTest` (1) | Unit | 🟢 green |
 | BSA-REQ-010 | 스케줄 진입점 위빙 | `ScheduleWeaveIT` (6), `AgentOptionsScheduleTest` (1) | Integration, Unit | 🟢 green |
 | BSA-REQ-011 | 실행 전용 store를 만드는 조건 | `ScheduleWeaveIT` (4), `ScheduledRunRecorderTest` (6) | Integration, Unit | 🟢 green |
@@ -597,7 +604,7 @@
 | BSA-REQ-020 | 테스트 종료 시 병합 | `BatchAndScheduleForkedE2E` (1), `ScheduledRunOtelE2E` (1), `ScheduleWeaveIT` (1), `ScheduledAttributionTest` (6) | Forked E2E, Integration, Unit | 🟢 green |
 | BSA-REQ-021 | 귀속 대상 | `ScheduledAttributionTest` (6), `IdleFlushTakesNoScheduledRunsTest` (1), `ControlEndpointTest` (1), `CoverageControlTest` (1), `AgentOptionsScheduleTest` (1), `PjacocoExtensionTest` (3), `PjacocoInProcessScheduledClaimTest` (3), `PjacocoWindowsTest` (2) | Unit | 🟢 green |
 | BSA-REQ-022 | 사이드카 기록 | `ScheduledAttributionTest` (1), `ExecWriterAttributionFieldsTest` (2), `MetricsTest` (1) | Unit | 🟢 green |
-| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (4), `ScheduledWindowMergerTest` (11) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (4), `ScheduledWindowMergerTest` (12) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-031 | 병합 CLI의 경로 안전 | `ScheduledWindowMergerTest` (2) | Unit | 🟢 green |
 | BSA-REQ-032 | 테스트킷의 테스트 구간 기록 | `BatchAndScheduleForkedE2E` (1), `PjacocoWindowsTest` (5) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-040 | 기본 설정에서 기존 동작 유지 | `BatchAndScheduleForkedE2E` (1), `ScheduledAttributionTest` (1), 전체 회귀 | Forked E2E, 회귀, Unit | 🟢 green |

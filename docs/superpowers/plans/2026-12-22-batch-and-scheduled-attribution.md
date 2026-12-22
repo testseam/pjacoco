@@ -284,7 +284,7 @@ public void close()
 
 ### 과제 11-1: 리뷰에서 추가된 테스트 (구현 뒤)
 
-**REQ-IDs:** BSA-REQ-001, 003, 013, 014, 018, 020, 021, 030, 041
+**REQ-IDs:** BSA-REQ-001, 003, 005, 013, 014, 018, 020, 021, 030, 041
 
 - `ScheduleWeaveFailuresTest`, `ScheduleAdviceNamesTest`: 위빙 실패 보고와 실행 이름 만들기가 예외를 던지지 않는다.
 - `PjacocoInProcessScheduledClaimTest`(+ 같은 모듈 테스트 트리의 `CoverageControl` 대역): 인-프로세스 JUnit 5
@@ -293,7 +293,7 @@ public void close()
 - `ScheduledRunRecorderTest`: 색인 쓰기 재시도, 닫힌 뒤의 `begin`, 가장 큰 gap, 문서의 상한 값.
 - `ScheduledWindowMergerTest`: 중간에 깨진 모양 exec, 정렬·탐색, 가장 큰 slack.
 - `MessagingWeaveIT`: Kafka 레코드 리스너의 `List` 오버로드. `MessagingBatchAdviceTest`: 교체된 store, 읽을 수
-  없는 배치.
+  없는 배치. `EvictionDuringSharedBatchTest`: 공유 배치 중 축출(BSA-REQ-005).
 
 ### 과제 12: 문서
 
