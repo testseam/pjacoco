@@ -294,6 +294,10 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
                 if (overflow == null) {
                     overflow = new Shape("overflow-" + jvmToken, snapshot, start, end);
                     unsaved.add(overflow);
+                    log.warn("schedule", "more than " + maxShapes + " coverage shapes of scheduled runs in this"
+                            + " JVM; further shapes are merged into " + overflow.stem + ".exec, so a test taking"
+                            + " them can get more coverage than the run had (narrow 'includes' to the"
+                            + " application's packages if scheduled runs vary this much)");
                 } else {
                     Map<Long, ClassProbes> union = union(overflow.snapshot, snapshot);
                     if (union != overflow.snapshot) {
@@ -311,7 +315,7 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
     private void addInterval(String jobStem, Shape shape, long start, long end) {
         Interval last = lastByJob.get(jobStem);
         if (last != null && last.shape == shape
-                && start <= last.end + coalesceGapMillis && end >= last.start - coalesceGapMillis) {
+                && start <= plus(last.end, coalesceGapMillis) && end >= last.start - coalesceGapMillis) {
             // Same job, same coverage, adjacent in time: one interval. min/max keeps the whole range
             // when overlapping runs of a job end out of order.
             long newStart = Math.min(last.start, start);
@@ -336,6 +340,12 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
             truncatedBefore = Math.max(truncatedBefore, evicted.end);
             if (lastByJob.get(evicted.jobStem) == evicted) lastByJob.remove(evicted.jobStem);
         }
+    }
+
+    /** {@code a + b} for a time and a non-negative width, stopping at the largest value instead of wrapping. */
+    static long plus(long a, long b) {
+        long sum = a + b;
+        return (a >= 0L && b >= 0L && sum < 0L) ? Long.MAX_VALUE : sum;
     }
 
     /** {@code base} OR {@code add}; returns {@code base} itself when {@code add} brings nothing new. */
@@ -411,50 +421,89 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
     /**
      * Appends the intervals created or widened since the last call to the index, and retries shape
      * execs that are not on disk. Called every second by the agent's flush daemon and by {@link #close}.
+     *
+     * <p>Rows that could not be written stay pending and are written by a later call, so a directory
+     * that is unwritable for a while does not leave shape execs without index rows (which is all the
+     * report-time merge has). A row may then be written twice; readers take the union, so that is
+     * harmless. What is pending is bounded like the in-memory index: beyond it the oldest rows are
+     * given up.
      */
     public void flushIndex() {
         try {
             saveShapes(true);
+            List<Interval> pending;
             List<long[]> spans = new ArrayList<long[]>();
             List<String> stems = new ArrayList<String>();
             synchronized (this) {
-                for (Interval interval : dirty) {
+                pending = new ArrayList<Interval>(dirty);
+                for (Interval interval : pending) {
                     spans.add(new long[] {interval.start, interval.end});
                     stems.add(interval.shape.stem);
                 }
                 dirty.clear();
             }
-            if (!spans.isEmpty()) appendIndex(spans, stems);
+            if (spans.isEmpty()) return;
+            int written = appendIndex(spans, stems);
+            if (written < pending.size()) {
+                synchronized (this) {
+                    // Back in front of what arrived meanwhile, oldest first.
+                    LinkedHashSet<Interval> again = new LinkedHashSet<Interval>(pending.subList(written, pending.size()));
+                    again.addAll(dirty);
+                    dirty.clear();
+                    dirty.addAll(again);
+                    Iterator<Interval> oldest = dirty.iterator();
+                    while (dirty.size() > maxIntervals && oldest.hasNext()) {
+                        oldest.next();
+                        oldest.remove();
+                    }
+                }
+            }
         } catch (Throwable t) {
             swallowed();
         }
     }
 
-    private void appendIndex(List<long[]> spans, List<String> stems) {
+    /** @return how many of the rows are on disk for certain (rows of a file that was closed without error) */
+    private int appendIndex(List<long[]> spans, List<String> stems) {
         synchronized (ioLock) {
+            int committed = 0;
             try {
                 Files.createDirectories(dir);
                 int i = 0;
                 while (i < spans.size()) {
                     Segment segment = segments.peekLast();
                     if (segment == null || segment.lines >= segmentLines) segment = rollSegment();
-                    BufferedWriter out = Files.newBufferedWriter(segment.path, StandardCharsets.UTF_8,
-                            StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                    int linesBefore = segment.lines;
+                    long maxEndBefore = segment.maxEnd;
+                    boolean closedCleanly = false;
                     try {
-                        while (i < spans.size() && segment.lines < segmentLines) {
-                            long[] span = spans.get(i);
-                            out.write(span[0] + "\t" + span[1] + "\t" + stems.get(i) + "\n");
-                            segment.lines++;
-                            segment.maxEnd = Math.max(segment.maxEnd, span[1]);
-                            i++;
+                        BufferedWriter out = Files.newBufferedWriter(segment.path, StandardCharsets.UTF_8,
+                                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                        try {
+                            while (i < spans.size() && segment.lines < segmentLines) {
+                                long[] span = spans.get(i);
+                                out.write(span[0] + "\t" + span[1] + "\t" + stems.get(i) + "\n");
+                                segment.lines++;
+                                segment.maxEnd = Math.max(segment.maxEnd, span[1]);
+                                i++;
+                            }
+                        } finally {
+                            out.close();
                         }
+                        closedCleanly = true;
+                        committed = i;
                     } finally {
-                        out.close();
+                        if (!closedCleanly) {
+                            // these rows are written again later; do not count them twice
+                            segment.lines = linesBefore;
+                            segment.maxEnd = maxEndBefore;
+                        }
                     }
                 }
             } catch (Throwable t) {
                 writeFailed("index", t);
             }
+            return committed;
         }
     }
 
@@ -531,28 +580,36 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
      * coverage of executions still running.
      */
     void mergeInto(TestStore target, long fromMillis, long toMillis) {
+        // What to merge is decided under the lock (a run is then either in the index or in flight, never
+        // both or neither). The merging itself is done outside it: the snapshots are immutable, and
+        // OR-ing many classes must not hold up the scheduler threads that begin and end runs.
+        List<Map<Long, ClassProbes>> parts = new ArrayList<Map<Long, ClassProbes>>();
+        int runs = 0;
+        int shapesHit;
+        boolean truncated;
         synchronized (this) {
             Set<Shape> hit = Collections.newSetFromMap(new IdentityHashMap<Shape, Boolean>());
-            int runs = 0;
             for (Interval interval : intervals) {
                 if (interval.start <= toMillis && interval.end >= fromMillis) {
                     runs++;
                     hit.add(interval.shape);
                 }
             }
-            for (Shape shape : hit) target.mergeFrom(shape.snapshot);
+            for (Shape shape : hit) parts.add(shape.snapshot);
             for (Run run : inFlight) {
                 if (run.startMillis > toMillis) continue;
                 Map<Long, ClassProbes> soFar = run.store.snapshot();
                 if (soFar.isEmpty()) continue;
-                target.mergeFrom(soFar);
+                parts.add(soFar);
                 runs++;
             }
-            boolean truncated = truncatedBefore > 0L && fromMillis <= truncatedBefore;
-            if (runs > 0 || truncated) {
-                target.scheduledMerge(runs, hit.size(), truncated);
-                metrics.scheduledRunsMerged.addAndGet(runs);
-            }
+            shapesHit = hit.size();
+            truncated = truncatedBefore > 0L && fromMillis <= truncatedBefore;
+        }
+        for (Map<Long, ClassProbes> part : parts) target.mergeFrom(part);
+        if (runs > 0 || truncated) {
+            target.scheduledMerge(runs, shapesHit, truncated);
+            metrics.scheduledRunsMerged.addAndGet(runs);
         }
     }
 

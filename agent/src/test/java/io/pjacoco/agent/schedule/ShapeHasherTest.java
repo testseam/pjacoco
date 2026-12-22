@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import io.pjacoco.agent.store.ClassProbes;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /** BSA: the shape of a scheduled run identifies exactly which probes it executed. */
@@ -20,6 +21,7 @@ class ShapeHasherTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-013: the same probes give the same shape whatever the class order")
     void sameProbesGiveTheSameShapeWhateverTheClassOrder() throws Exception {
         String a = ShapeHasher.hash(of(1L, new boolean[] {true, false}, 2L, new boolean[] {false, true}));
         String b = ShapeHasher.hash(of(2L, new boolean[] {false, true}, 1L, new boolean[] {true, false}));
@@ -28,17 +30,20 @@ class ShapeHasherTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-013: a different probe gives a different shape")
     void aDifferentProbeGivesADifferentShape() throws Exception {
         assertNotEquals(ShapeHasher.hash(of(1L, new boolean[] {true, false})),
                 ShapeHasher.hash(of(1L, new boolean[] {true, true})));
     }
 
     @Test
+    @DisplayName("BSA-REQ-013: a different class gives a different shape")
     void aDifferentClassGivesADifferentShape() throws Exception {
         assertNotEquals(ShapeHasher.hash(of(1L, new boolean[] {true})), ShapeHasher.hash(of(2L, new boolean[] {true})));
     }
 
     @Test
+    @DisplayName("BSA-REQ-013: the probe count is part of the shape")
     void probeCountIsPartOfTheShape() throws Exception {
         assertNotEquals(ShapeHasher.hash(of(1L, new boolean[] {true})),
                 ShapeHasher.hash(of(1L, new boolean[] {true, false})));

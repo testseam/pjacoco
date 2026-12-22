@@ -95,6 +95,9 @@ dependencies {
     // BSA: real scheduled entry points for the schedule weave IT. ScheduledMethodRunnable comes with
     // spring-context (already here through spring-kafka); Quartz supplies Job / JobExecutionContext.
     integrationTestImplementation("org.quartz-scheduler:quartz:2.3.2")
+    // The report-time merge E2E writes its test window with the real testkit, so the file the testkit
+    // writes and the file the merge CLI reads are checked against each other (BSA-REQ-030/032).
+    integrationTestImplementation(project(":testkit-core"))
 }
 
 // TargetService/SampleServlet are kept at Java 8 bytecode so jacoco uses ClassFieldProbeArrayStrategy

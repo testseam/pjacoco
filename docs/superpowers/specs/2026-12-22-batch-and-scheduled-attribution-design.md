@@ -79,6 +79,7 @@ README의 "배경 스레드 커버리지가 테스트에 귀속돼야 한다면 
 | BSA-REQ-015 | 모양 수가 JVM당 상한(1,024)을 넘으면 새 모양은 JVM당 하나인 overflow 모양(`overflow-<jvm>`)에 합친다(과귀속 방향). `scheduledShapeOverflow` 메트릭을 올린다 | `ScheduledRunRecorderTest` |
 | BSA-REQ-016 | 실행의 종료 처리와 테스트 stop의 병합이 겹쳐도 그 실행은 "실행 중"이나 "색인" 중 정확히 한 곳에서 보인다(빠지지도 두 번 기록되지도 않는다) | `ScheduledRunRecorderTest` |
 | BSA-REQ-017 | 색인 파일은 세그먼트로 돌린다(세그먼트당 125,000줄, 최근 8개 유지). 지워진 범위는 새 세그먼트 첫 줄 `#dropped-before`로 남긴다 | `ScheduledRunRecorderTest` |
+| BSA-REQ-018 | 색인 파일에 쓰지 못한 구간은 버리지 않고 다음 flush에서 다시 쓴다(같은 줄이 두 번 써질 수 있고, 읽는 쪽은 합집합을 쓴다). 쌓인 구간은 메모리 색인과 같은 수까지만 든다 | `ScheduledRunRecorderTest` |
 | BSA-REQ-020 | 테스트 종료 경로(제어 평면 stop, `CoverageControl.deactivate`, 종료 훅의 부분 덤프)에서, 스케줄 귀속 대상 테스트는 `[store 시작, 지금]`과 겹치는 스케줄 구간의 모양을 store에 OR 병합한 뒤 flush한다. 실행 중인 스케줄 실행은 현재 스냅샷을 병합한다 | `ScheduledAttributionTest`, 포크 E2E |
 | BSA-REQ-021 | 귀속 대상: 기본(`scheduleAttribution=optin`)은 스스로 표시한 테스트만이다(`start?scheduled=true`, `CoverageControl.claimScheduled(testId)`, 테스트킷 `@CoversScheduled`). `scheduleAttribution=all`이면 명시적으로 stop된 모든 테스트가 대상이다. 종료 훅의 부분 덤프에서는 `optin`이면 표시한 테스트만, `all`이면 표시한 테스트와 제어 평면으로 시작한 테스트만 대상이다(어느 쪽이든 traceId store 제외) | `ScheduledAttributionTest`, `ControlEndpointTest` |
 | BSA-REQ-022 | 스케줄 커버리지를 받은 테스트의 사이드카에 `scheduledRuns`(병합한 구간 수 + probe가 있는 실행 중 실행 수), `scheduledShapes`(병합한 구간의 서로 다른 모양 수), 색인이 잘린 경우 `scheduledRunsTruncated=true`를 기록한다. 0이면 필드를 쓰지 않는다 | `ScheduledAttributionTest` |
@@ -86,7 +87,7 @@ README의 "배경 스레드 커버리지가 테스트에 귀속돼야 한다면 
 | BSA-REQ-031 | 리포트 시점 병합은 `testId`와 색인의 exec 이름을 `TestKeys.isSafeExternalKey`로 검사한다. 위반한 줄은 건너뛰고 개수를 경고한다 | `ScheduledWindowMergerTest` |
 | BSA-REQ-032 | 테스트킷은 `-Dpjacoco.test-windows=<디렉터리>`가 있으면 스케줄 귀속 대상 테스트의 `시작<TAB>끝<TAB>testId`를 JVM별 파일 `windows-<jvm>.tsv`에 덧붙인다. 제어 URL이 없어도 동작한다 | `PjacocoWindowsTest` |
 | BSA-REQ-040 | 새 기능을 모두 끈 기본 설정에서 기존 테스트 전부가 그대로 통과한다. `HotPathGuardTest` 해시는 바뀌지 않는다 | 전체 회귀 |
-| BSA-REQ-041 | 새 advice와 recorder는 어떤 경우에도 애플리케이션 스레드로 예외를 던지지 않는다. 위빙 실패는 경고 후 계속한다 | `ScheduleWeaveIT`, 단위 테스트 |
+| BSA-REQ-041 | 새 advice와 recorder는 어떤 경우에도 애플리케이션 스레드로 예외를 던지지 않는다. 위빙 실패는 경고 후 계속한다 | `ScheduleWeaveFailuresTest`, `ScheduleAdviceNamesTest`, `MessagingBatchAdviceTest`, `ScheduledRunRecorderTest` |
 | BSA-REQ-042 | 구버전 에이전트에 `claimScheduled`가 없어도 테스트킷의 인-프로세스 활성화(`isReady`/`activate`/`deactivate`)는 그대로 동작한다 | `InProcessBridgeTest` |
 
 ## 4. 설계
@@ -117,13 +118,15 @@ public void absorbLiveSources()                          // 테스트 종료 시
 
 | 타입 | 메서드 | 첫 인자 |
 |---|---|---|
-| `org.springframework.kafka.listener.BatchMessageListener` 계열 (`GenericMessageListener` 상속) | `onMessage` | `java.util.List` 또는 `org.apache.kafka.clients.consumer.ConsumerRecords` |
+| `org.springframework.kafka.listener.BatchMessageListener`와 그 하위 인터페이스 | `onMessage` | `java.util.List` 또는 `org.apache.kafka.clients.consumer.ConsumerRecords` |
 | `org.springframework.amqp.core.BatchMessageListener` | `onMessageBatch` | `java.util.List` |
 | `org.springframework.amqp.rabbit.listener.api.ChannelAwareBatchMessageListener` | `onMessageBatch` | `java.util.List` |
 
 `@KafkaListener` 배치는 `BatchMessagingMessageListenerAdapter`를 거치므로 어댑터가 잡힌다. 브리지·합성
 메서드와 JDK·JaCoCo·ASM·에이전트 타입은 기존 규칙대로 제외한다. 첫 인자가 `List`인 `onMessage`는
-Kafka `GenericMessageListener` 하위 타입에서만 잡는다. 레코드 매처(첫 인자 `ConsumerRecord`/`Message`)와
+Kafka `BatchMessageListener` 하위 타입에서만 잡는다(리스너 컨테이너가 배치로 넘길지 정할 때 보는 바로 그
+타입이다. 처음에는 상위의 `GenericMessageListener`로 봤는데, 그러면 `onMessage(List)` 오버로드를 가진 레코드
+리스너까지 배치로 잡혀 12장에서 좁혔다). 레코드 매처(첫 인자 `ConsumerRecord`/`Message`)와
 배치 매처는 첫 인자 타입으로 배타적이다.
 
 **결정 로직.** `MessagingAdvice.activateBatch(Object batch)`:
@@ -208,6 +211,9 @@ close():                                                      // 종료 훅
   락 밖에서: 저장 안 된 모양 exec 쓰기, 색인 flush
 ```
 
+색인 flush는 쓰지 못한 줄을 대기 목록에 되돌려 다음 flush에서 다시 쓴다(BSA-REQ-018). 파일이 오류 없이 닫힌
+줄만 쓴 것으로 친다. 대기 목록은 메모리 색인과 같은 수(65,536)까지만 들고, 넘으면 오래된 것부터 포기한다.
+
 - **원자성 (BSA-REQ-016):** `begin`·`end`·`close`·`mergeInto`(4.4.1)는 recorder 락 하나를 쓴다. `end`는
   "inFlight 제거 + 구간 게시"를 한 임계 구역에서 한다. 스냅샷과 해시는 락 밖에서 먼저 만들므로, 그 사이의
   `mergeInto`는 이 실행을 inFlight에서 온전한 스냅샷으로 본다. 디스크 쓰기는 락 밖이다.
@@ -282,7 +288,8 @@ close():                                                      // 종료 훅
   `explicitStop`이거나 `keySource`에 `control`이 있는 store도 대상이다. 종료 훅에서 남은 traceId store는
   표시하지 않은 한 대상이 아니다.
 - **병합:** recorder 락 안에서 `[store.startedAtMillis(), now]`와 겹치는 구간의 모양과, 실행 중인 실행의
-  현재 스냅샷을 `store.mergeFrom`한다. 결과(구간 수, 모양 수, 잘림)를 store에 남겨 사이드카에 쓴다.
+  현재 스냅샷을 고르고, 락을 놓은 뒤 `store.mergeFrom`한다(스냅샷은 바뀌지 않는 값이다. 클래스가 많은 병합이
+  스케줄 스레드의 `begin`/`end`를 막지 않게 한다). 결과(구간 수, 모양 수, 잘림)를 store에 남겨 사이드카에 쓴다.
 - trace 모드의 idle flush와 cap 축출에서는 병합하지 않는다. 그 store는 traceId이고 테스트 구간을
   에이전트가 모른다. 이 경우는 4.4.2로 처리한다.
 
@@ -297,8 +304,11 @@ close():                                                      // 종료 훅
 
 - 기존 병합이 끝난 뒤, `TraceMergeMain`이 서비스 디렉터리마다 `ScheduledWindowMerger`를 부른다
   (`DistributedCollector`·`DistributedCoverageMerger`·`TraceCoverageMerger`는 고치지 않는다).
-- `_scheduled/runs-*.tsv`를 모두 읽고, 각 테스트 구간과 겹치는 줄의 exec를 리포트의
-  `<service>/<testId>.exec`에 OR 병합한다. 파일이 없으면 만든다. 리포트 디렉터리가 없으면 만든다
+- `_scheduled/runs-*.tsv`를 모두 읽어 시작 시각으로 정렬하고, 각 테스트 구간에 대해 "구간의 끝 이전에 시작한
+  줄"을 이진 탐색으로 찾은 뒤 거기서 앞으로 가며 겹치는 줄을 모은다(그 앞의 어느 줄도 충분히 늦게 끝나지
+  않으면 멈춘다). 색인은 JVM당 최대 1,000,000줄이라 구간마다 전체를 훑지 않는다.
+- 겹치는 줄의 exec를 리포트의 `<service>/<testId>.exec`에 OR 병합한다. 모양 exec는 따로 읽어서 끝까지 읽히고
+  기존 내용과 맞을 때만 합친다. 중간에 깨진 exec의 앞부분이 테스트 exec에 남지 않는다. 파일이 없으면 만든다. 리포트 디렉터리가 없으면 만든다
   (`_scheduled/`만 있는 서비스는 기존 병합이 디렉터리를 만들지 않는다).
 - **경로 안전 (BSA-REQ-031):** `testId`(`TestIdNormalizer.normalize` 뒤)와 색인의 exec 이름은
   `TestKeys.isSafeExternalKey`를 통과해야 한다. 위반한 줄은 건너뛰고 개수를 경고한다.
@@ -416,6 +426,15 @@ close():                                                      // 종료 훅
   `_scheduled/`로 간다. 넘겨받을 때 그 trace store가 비어 있었으면 레지스트리에서 빠지므로, 실행이 끝난 뒤 같은
   scope에서 이어지는 코드는 컨텍스트 없이 돌아 드롭으로 집계된다.
 - **공유 귀속 중 stop:** 섞인 배치를 처리하는 도중 stop된 테스트는 stop 시점까지의 probe만 받는다.
+- **공유 귀속 중 store 교체:** 배치를 처리하는 동안 대상 테스트의 store가 닫히지 않은 채 레지스트리에서
+  빠지면(테스트 재시도, 조용한 store의 축출), 배치가 끝날 때 레지스트리가 그 테스트로 들고 있는 store에
+  병합한다. strict 모드에서 그 테스트가 더는 등록돼 있지 않으면 그 배치의 커버리지는 그 테스트에 남지 않는다.
+- **모양이 차지하는 메모리:** 모양마다 지나간 클래스의 probe 배열을 JVM이 끝날 때까지 메모리에 둔다(최대
+  1,024개 모양). 기본값 `includes=*`에서 잡 한 번이 수천 클래스를 지나고 실행마다 조금씩 달라지면 수백 MB가 될
+  수 있다(추정). 그런 서비스는 `includes`를 애플리케이션 패키지로 좁힌다. 상한에 닿으면 경고를 한 번 남긴다.
+- **구간 잇기는 가장 최근 구간과만:** 같은 잡의 실행 셋 이상이 겹쳐 돌다 순서가 바뀌어 끝나면 구간이 둘로
+  남을 수 있다. 커버리지는 같고 `scheduledRuns` 수만 커진다.
+- **종료와 같은 순간에 시작한 실행:** recorder가 닫히는 것과 동시에 시작한 스케줄 실행은 캡처되지 않을 수 있다.
 - **중첩 배치 어댑터:** 필터링 어댑터가 일부 레코드를 걸러도 바깥 호출이 본 키 전체에 귀속한다.
 - **색인 보존:** 메모리 색인은 최근 65,536구간, 디스크 색인은 JVM당 최근 1,000,000줄이다. 그보다 오래된
   범위에 걸친 테스트는 `scheduledRunsTruncated`(에이전트 안) 또는 병합기 경고(리포트 시점)로 드러난다.
@@ -555,4 +574,31 @@ Spring Batch 샘플에서 따로 확인된 것:
 | F12 표시를 바깥 클래스까지 찾는 동작이 문서에 없음, 창 파일 이름을 클래스 로드 때 계산 | 반영 | 4.4.3, README. 파일 이름은 첫 창 기록 때 계산한다 |
 | F13 README에 overflow 파일·모양 상한·JUnit 4 안내가 없음 | 반영 | README(ko/en) |
 | F14 요구사항이 설계 3장의 표로만 있음, BSA-REQ-021 문구 | 반영 | 요구사항명세를 따로 만들었다([`../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](../requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md)). 3장의 문구도 고쳤다 |
+
+## 12. 코드 품질 리뷰와 요구사항명세 리뷰 (2026-12-22)
+
+rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구사항명세를 다시 리뷰했다. 리뷰어는 코드가 Claude
+Fable·GPT Sol, 요구사항명세가 Claude Fable·GPT Sol이다. 판정은 코드 리뷰가 조건부 승인 1건·수정 필요 1건,
+요구사항명세 리뷰가 조건부 승인 2건이었다. 고친 결함은 모두 실패하는 테스트를 먼저 쓰고 고쳤다.
+
+| 항목 | 지적한 리뷰어 | 처리 | 반영 위치 / 기각 근거 |
+|---|---|---|---|
+| 색인 줄을 쓰기 전에 대기 목록을 비워, 쓰기에 한 번 실패하면 그 구간이 리포트 시점 병합에서 영영 빠짐 | 코드 2, 명세 1 | 반영 | BSA-REQ-018, 4.3. `ScheduledRunRecorderTest#failedIndexWriteIsRetried` |
+| 깨진 모양 exec의 앞부분이 테스트 exec에 남음 | 코드 1 | 반영 | 4.4.2, 요구사항 030-9. `ScheduledWindowMergerTest#aShapeThatFailsHalfwayLeavesNothingBehind` |
+| Kafka 매처가 `GenericMessageListener`라서 `onMessage(List)` 오버로드를 가진 레코드 리스너도 배치로 잡음 | 코드 1 | 반영 | 4.2, 요구사항 001-4. `MessagingWeaveIT#listOverloadOnAKafkaRecordListenerIsNotWoven` |
+| 리포트 병합이 구간마다 색인 전체를 훑음(구간 수 × 색인 줄 수) | 코드 1, 명세 1 | 반영 | 4.4.2(정렬 + 이진 탐색), 요구사항 030-11 |
+| gap·slack에 아주 큰 값을 주면 덧셈이 넘쳐 반대로 동작 | 명세 1 | 반영 | 요구사항 014-7, 030-6 |
+| 위빙 실패 경고의 상한(20)이 동시에 실패하면 넘을 수 있음 | 명세 1 | 반영 | 요구사항 041-2. `ScheduleWeaveFailuresTest#theCapHoldsUnderConcurrency` |
+| 섞인 배치의 대상 store가 닫히지 않고 교체·축출되면 죽은 store에 병합됨 | 코드 1 | 반영 | 7장. `MessagingBatchAdviceTest#aStoreReplacedDuringASharedBatchIsNotMergedIntoTheDeadOne` |
+| 테스트가 닫힐 때의 병합이 recorder 락을 잡은 채 OR을 함 | 코드 1 | 반영 | 4.4.1(고르기만 락 안에서) |
+| 모양 스냅샷이 차지하는 메모리에 상한이 개수뿐임 | 코드 1 | **부분 반영** | 상한에 닿으면 경고를 한 번 남기고 7장에 적었다. probe 배열을 모양 사이에 공유하는 구조 변경은 하지 않았다(실측 없이 추정만 있는 문제에 자료구조를 바꾸는 것은 이번 범위를 넘는다) |
+| 구간 잇기가 가장 최근 구간과만 비교해 구간이 둘로 남을 수 있음 | 명세 1 | **기각(문서화)** | 커버리지는 같고 구간 수만 달라진다. 잡마다 구간을 정렬해 두는 구조가 필요해 얻는 것에 비해 크다. 7장, 요구사항 BSA-REQ-014 설명 |
+| `begin`과 `close`의 경합 순서가 정해져 있지 않음 | 명세 1 | **기각(문서화)** | `close`는 종료 훅에서 한 번만 불리고, 그 순간의 실행은 어차피 출력에 남지 않는다. 7장, 요구사항 BSA-REQ-011 |
+| 에이전트 안 병합이 메모리 색인을 락 안에서 훑음 | 명세 1 | **기각** | 구간 하나의 비교는 정수 비교 두 번이고 최대 65,536번이다. OR은 락 밖으로 옮겼다 |
+| 잡 이름·모양의 해시가 짧아 "절대 겹치지 않는다"고 할 수 없음 | 명세 1 | 문서를 고침 | 요구사항 BSA-REQ-013 설명(32비트, 48비트, 겹치면 넓게 귀속) |
+| OTel E2E가 CI에서 돌지 않는데 매트릭스가 green | 명세 1 | 문서를 고침 | 요구사항 "검증 기록". CI에 OTel javaagent를 내려받는 작업을 더하는 일은 하지 않았다(기존 `OtelWeaveE2E`도 같은 방식이다) |
+| 요구사항명세의 수용기준 누락·부정확(종료 훅의 optin, idle flush, strict 전제, 빈 trace store, 종료 코드 등) | 명세 1 | 반영 | 수용기준에 번호를 붙이고 기준마다 테스트를 적었다. 테스트 9건 추가 |
+| 리포트 시점 경로를 손으로 쓴 픽스처로만 검증 | 명세 1 | 반영 | `BatchAndScheduleForkedE2E#reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow`(실제 에이전트 출력 + 실제 테스트킷 구간 파일) |
+| 계획에 BSA-REQ-040 매핑과 나중에 추가된 테스트가 없음 | 명세 1 | 반영 | 계획 과제 8·10·11·13 |
+| 변환에 실제로 실패하는 클래스로 "경고 후 계속"을 보는 통합 테스트 | 명세 1 | **기각** | 변환을 일부러 실패시키는 타입을 안정적으로 만들기 어렵다. 보고 코드의 단위 테스트와 회귀 테스트 2건으로 나눠 확인한다(요구사항 BSA-REQ-041) |
 

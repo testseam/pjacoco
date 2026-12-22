@@ -239,6 +239,64 @@ class ScheduledWindowMergerTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: a shape exec that is corrupt after its first record contributes nothing")
+    void aShapeThatFailsHalfwayLeavesNothingBehind() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-ok", 1);
+        shape(svc, "job-torn", 6);
+        Files.write(svc.resolve("_scheduled/job-torn.exec"), new byte[] {0x7f, 0x7f, 0x7f},
+                java.nio.file.StandardOpenOption.APPEND);                 // a valid record, then garbage
+        index(svc, "runs-1-a-000000.tsv", "2100\t2110\tjob-torn", "2100\t2110\tjob-ok");
+        Path report = tmp.resolve("report/svc");
+
+        Result r = merge(svc, 0L, report, new Window("T", 2000L, 3000L));
+
+        boolean[] p = probes(report.resolve("T.exec"), JOB_CLASS);
+        assertTrue(p[1], "the readable shape is merged");
+        assertFalse(p[6], "nothing of the shape that was reported as skipped");
+        assertEquals(1, r.unreadableExecs);
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-030: a long interval that started early is found among many short ones")
+    void aLongEarlyIntervalIsFoundAmongManyShortOnes() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-long", 2);
+        shape(svc, "job-tick", 4);
+        shape(svc, "job-after", 7);
+        java.util.List<String> lines = new java.util.ArrayList<String>();
+        lines.add("100\t60000\tjob-long");                                // spans the window from far before
+        for (int i = 0; i < 400; i++) lines.add((1000 + i * 10) + "\t" + (1005 + i * 10) + "\tjob-tick");
+        lines.add("70000\t70010\tjob-after");
+        java.util.Collections.shuffle(lines, new java.util.Random(7L));    // the index is not sorted by start
+        index(svc, "runs-1-a-000000.tsv", lines.toArray(new String[0]));
+        Path report = tmp.resolve("report/svc");
+
+        merge(svc, 0L, report, new Window("In", 50000L, 50010L), new Window("Tick", 2000L, 2003L));
+
+        boolean[] in = probes(report.resolve("In.exec"), JOB_CLASS);
+        assertTrue(in[2], "the long interval covers the window");
+        assertFalse(in[4] || in[7], "ticks ended long before, the last run starts after");
+        boolean[] tick = probes(report.resolve("Tick.exec"), JOB_CLASS);
+        assertTrue(tick[2] && tick[4]);
+        assertFalse(tick[7]);
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-030: the largest slack widens the window instead of overflowing")
+    void theLargestSlackTakesEverything() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-ok", 1);
+        index(svc, "runs-1-a-000000.tsv", "9000000\t9000010\tjob-ok");
+        Path report = tmp.resolve("report/svc");
+
+        Result r = merge(svc, Long.MAX_VALUE, report, new Window("T", 2000L, 3000L));
+
+        assertEquals(1, r.testsMerged);
+        assertTrue(probes(report.resolve("T.exec"), JOB_CLASS)[1]);
+    }
+
+    @Test
     @DisplayName("BSA-REQ-030: a window that reaches behind the retained index is reported")
     void windowBehindTheRetainedIndexIsReported() throws Exception {
         Path svc = tmp.resolve("svc");
