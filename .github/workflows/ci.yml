@@ -32,11 +32,12 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.jdk }}
           cache: gradle
-      - name: Build + test (all modules + agent e2e suites)
+      - name: Build + test (all modules + agent e2e suites, incl. the OpenTelemetry javaagent E2E)
         run: >
           ./gradlew --no-daemon
           test
           :agent:integrationTest :agent:e2eTest :agent:e2eJakartaTest :agent:e2eCondyTest
+          :agent:otelWeaveE2e
           :agent:jacocoTestReport
           :testkit-core:verifyJarEmbedsPom :testkit-junit5:verifyJarEmbedsPom
           :testkit-junit4:verifyJarEmbedsPom :testkit-restassured:verifyJarEmbedsPom

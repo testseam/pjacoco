@@ -541,8 +541,8 @@ Spring Batch 샘플에서 따로 확인된 것:
   - `ScheduleWeaveIT#jobWithAnInterfaceThatHasNoClassFileIsWoven` — 클래스 파일이 없는 인터페이스를 가진
     잡을 런타임에 만들어 재현한다. 항상 돈다.
   - `ScheduledRunOtelE2E` — 실제 OTel javaagent와 실제 Spring 스케줄러를 붙인 포크 E2E.
-    `otelWeaveE2e` 태스크에 속하므로 OTel jar(`build/otel-agent/opentelemetry-javaagent.jar`)가 있을
-    때만 돈다. 수정을 되돌리면 두 테스트 모두 실패하는 것을 확인했다.
+    `otelWeaveE2e` 태스크에 속한다. 이 태스크는 OTel javaagent를 의존성으로 받아 돌고(12장), CI의 `gradle`
+    작업에 들어 있다. 수정을 되돌리면 두 테스트 모두 실패하는 것을 확인했다.
 
 **저장소 조사 결과.** `tainted-spring-*`와 `backend-samples`의 본 코드에는 `@Scheduled`, Quartz, Kafka 배치
 리스너가 없다(`order-service`의 `BatchEventConsumer`는 목록 페이로드를 받는 레코드 리스너다). 그래서
@@ -607,7 +607,7 @@ rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구�
 | `begin`과 `close`의 경합 순서가 정해져 있지 않음 | 명세 1 | **기각(문서화)** | `close`는 종료 훅에서 한 번만 불리고, 그 순간의 실행은 어차피 출력에 남지 않는다. 7장, 요구사항 BSA-REQ-011 |
 | 에이전트 안 병합이 메모리 색인을 락 안에서 훑음 | 명세 1 | **기각** | 구간 하나의 비교는 정수 비교 두 번이고 최대 65,536번이다. OR은 락 밖으로 옮겼다 |
 | 잡 이름·모양의 해시가 짧아 "절대 겹치지 않는다"고 할 수 없음 | 명세 1 | 문서를 고침 | 요구사항 BSA-REQ-013 설명(32비트, 48비트, 겹치면 넓게 귀속) |
-| OTel E2E가 CI에서 돌지 않는데 매트릭스가 green | 명세 1 | 문서를 고침 | 요구사항 "검증 기록". CI에 OTel javaagent를 내려받는 작업을 더하는 일은 하지 않았다(기존 `OtelWeaveE2E`도 같은 방식이다) |
+| OTel E2E가 CI에서 돌지 않는데 매트릭스가 green | 명세 1 | 반영 | `:agent:otelWeaveE2e`가 OTel javaagent를 의존성으로 받게 하고(`prepareOtelAgent`, 기본 2.11.0) CI의 `gradle` 작업에 넣었다. 기존 `OtelWeaveE2E` 2건도 이제 CI에서 돈다. 요구사항 "검증 기록" |
 | 요구사항명세의 수용기준 누락·부정확(종료 훅의 optin, idle flush, strict 전제, 빈 trace store, 종료 코드 등) | 명세 1 | 반영 | 수용기준에 번호를 붙이고 기준마다 테스트를 적었다. 테스트 9건 추가 |
 | 리포트 시점 경로를 손으로 쓴 픽스처로만 검증 | 명세 1 | 반영 | `BatchAndScheduleForkedE2E#reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow`(실제 에이전트 출력 + 실제 테스트킷 구간 파일) |
 | 계획에 BSA-REQ-040 매핑과 나중에 추가된 테스트가 없음 | 명세 1 | 반영 | 계획 과제 8·10·11·13 |

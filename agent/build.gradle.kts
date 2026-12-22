@@ -229,8 +229,8 @@ val e2eJakartaTest = tasks.register<Test>("e2eJakartaTest") {
 
 // ---- otelE2e source set: forked-JVM OTel scope weave E2E (REQ-004, REQ-006) ----
 // Kept separate from integrationTest to avoid OTel API bleeding into tests that assert
-// "no OTel on classpath" (NoTracerAttachIT). Only added to 'check' when the OTel agent jar is
-// present; the Gradle task itself is always registered (so CI can invoke it explicitly).
+// "no OTel on classpath" (NoTracerAttachIT). Not part of 'check' (it downloads the OTel javaagent,
+// about 20 MB); CI invokes the task explicitly.
 val otelE2eSrc = sourceSets.create("otelE2e") {
     java.srcDir("src/otelE2e/java")
     compileClasspath += sourceSets["main"].output
@@ -257,6 +257,24 @@ tasks.named<JavaCompile>("compileOtelE2eJava") {
     options.release.set(8)
 }
 
+// The OpenTelemetry javaagent these tests attach is resolved like any other dependency and copied to
+// build/otel-agent, so the task needs no manual download and CI can run it. Another version:
+// -PotelAgentVersion=<version>.
+val otelAgentVersion = providers.gradleProperty("otelAgentVersion").orElse("2.11.0")
+val otelJavaagent by configurations.creating {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+dependencies {
+    "otelJavaagent"(otelAgentVersion.map { "io.opentelemetry.javaagent:opentelemetry-javaagent:$it" })
+}
+val prepareOtelAgent = tasks.register<Sync>("prepareOtelAgent") {
+    description = "Copies the OpenTelemetry javaagent the OTel E2E attaches to build/otel-agent"
+    from(otelJavaagent)
+    into(layout.buildDirectory.dir("otel-agent"))
+    rename { "opentelemetry-javaagent.jar" }
+}
+
 // Forked-JVM OTel smoke E2E: proves the scope weave fires with the REAL OTel javaagent and
 // attributes async coverage to the same trace (REQ-004, REQ-006).
 val otelWeaveE2e = tasks.register<Test>("otelWeaveE2e") {
@@ -266,7 +284,7 @@ val otelWeaveE2e = tasks.register<Test>("otelWeaveE2e") {
     classpath = otelE2eSrc.runtimeClasspath
     useJUnitPlatform { includeTags("otelE2e") }
     outputs.upToDateWhen { false }
-    dependsOn(tasks.shadowJar)
+    dependsOn(tasks.shadowJar, prepareOtelAgent)
     val agentJar = layout.buildDirectory.file("libs/pjacoco-agent.jar")
     val otelAgentJar = layout.buildDirectory.file("otel-agent/opentelemetry-javaagent.jar")
     doFirst {

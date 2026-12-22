@@ -279,8 +279,8 @@ public void close()
 - 리포트 시점: 실제 테스트킷으로 구간 파일을 쓰고(`Pjacoco.start(…, true)`/`stop`, 제어 URL 없음), 자식이 남긴
   `_scheduled/`와 함께 `TraceMergeMain --test-windows`에 넣어 리포트 exec에 잡 클래스가 있는지 본다
   (BSA-REQ-030, 032). 이를 위해 `:agent`의 `integrationTestImplementation`에 `:testkit-core`를 더한다.
-- OTel javaagent와의 조합은 `agent/src/otelE2e`의 `ScheduledRunOtelE2E`(`:agent:otelWeaveE2e`, jar가 없으면
-  건너뜀)로 본다(BSA-REQ-020).
+- OTel javaagent와의 조합은 `agent/src/otelE2e`의 `ScheduledRunOtelE2E`(`:agent:otelWeaveE2e`, OTel javaagent는
+  의존성으로 받는다)로 본다(BSA-REQ-020). CI의 `gradle` 작업이 함께 돌린다.
 
 ### 과제 11-1: 리뷰에서 추가된 테스트 (구현 뒤)
 
