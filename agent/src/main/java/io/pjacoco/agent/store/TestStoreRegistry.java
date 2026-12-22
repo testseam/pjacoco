@@ -366,9 +366,27 @@ public final class TestStoreRegistry {
         flush(s, null, "idle");
     }
 
-    /** Remove a store by key WITHOUT flushing (called by reaper after final flush-on-evict). */
-    synchronized void evictWithoutFlush(String key) {
+    /**
+     * The reaper's final flush-on-evict: writes the store one last time and removes it. A shared batch
+     * that is still running on the store's behalf is taken in first (what it has recorded so far), as
+     * at a stop: during such a batch the store itself sees no writes and looks idle, and once it is
+     * out of the registry nothing would write what the batch merges into it at its end.
+     */
+    synchronized void flushAndEvict(String key) {
+        TestStore s = stores.get(key);
+        if (s == null) return;
+        absorbBeforeLeaving(s);
+        flush(s, null, "idle");
         remember(stores.remove(key));
+    }
+
+    /** Never throws. */
+    private void absorbBeforeLeaving(TestStore store) {
+        try {
+            store.absorbLiveSources();
+        } catch (Throwable t) {
+            metrics.swallowedExceptions.incrementAndGet();
+        }
     }
 
     // ---- internal -----------------------------------------------------------------
@@ -394,6 +412,7 @@ public final class TestStoreRegistry {
             } else {
                 log.warn("cap", "store cap " + maxStores + " exceeded; evicting idle key=" + victim + " as partial");
             }
+            absorbBeforeLeaving(s);     // a shared batch in progress: take what it recorded so far
             flush(s, null, "partial");
             remember(s);
             metrics.partialDumps.incrementAndGet();

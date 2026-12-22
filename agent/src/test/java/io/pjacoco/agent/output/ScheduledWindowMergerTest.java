@@ -107,6 +107,23 @@ class ScheduledWindowMergerTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-030: a class the report exec already has keeps its probes and gains the shape's")
+    void sameClassInTheReportAndTheShapeIsOred() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-work", 3);
+        shape(svc, "job-more", 5);
+        index(svc, "runs-1-a-000000.tsv", "2100\t2110\tjob-work", "2200\t2210\tjob-more");
+        Path report = tmp.resolve("report/svc");
+        exec(report.resolve("T.exec"), "T", JOB_CLASS, "com/example/Job", 1);    // the test hit the job class itself
+
+        merge(svc, 0L, report, new Window("T", 2000L, 3000L));
+
+        boolean[] p = probes(report.resolve("T.exec"), JOB_CLASS);
+        assertTrue(p[1], "what the test's own exec had for that class is kept");
+        assertTrue(p[3] && p[5], "both shapes were added to the same class");
+    }
+
+    @Test
     @DisplayName("BSA-REQ-030: touching boundaries overlap, and slack widens the window")
     void boundariesAndSlack() throws Exception {
         Path svc = tmp.resolve("svc");

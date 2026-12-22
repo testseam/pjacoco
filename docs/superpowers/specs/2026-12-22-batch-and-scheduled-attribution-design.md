@@ -110,7 +110,9 @@ public void absorbLiveSources()                          // 테스트 종료 시
   `detachLiveSource`는 false를 돌려주므로 같은 배치가 두 번 집계되지 않는다(BSA-REQ-005).
 - 레지스트리는 테스트 종료 경로(`closeForStop`, `stopUnlessEmpty`, `dumpRemainingAsPartial`)에서 빈 store
   판정 **전에** 한 곳(`closing(store, explicitStop)`)을 거친다. 여기서 `absorbLiveSources`와 4.4.1의
-  스케줄 병합을 호출한다. idle flush와 cap 축출은 거치지 않는다.
+  스케줄 병합을 호출한다. idle flush와 축출은 스케줄 병합을 하지 않는다. 다만 store가
+  레지스트리에서 빠지는 축출(reaper의 마지막 flush, cap 축출)에서는 진행 중인 공유 배치의 그때까지 기록을
+  stop 때와 같이 받아 둔다(12장).
 
 ### 4.2 배치 리스너 (G1)
 
@@ -426,9 +428,9 @@ close():                                                      // 종료 훅
   `_scheduled/`로 간다. 넘겨받을 때 그 trace store가 비어 있었으면 레지스트리에서 빠지므로, 실행이 끝난 뒤 같은
   scope에서 이어지는 코드는 컨텍스트 없이 돌아 드롭으로 집계된다.
 - **공유 귀속 중 stop:** 섞인 배치를 처리하는 도중 stop된 테스트는 stop 시점까지의 probe만 받는다.
-- **공유 귀속 중 store 교체:** 배치를 처리하는 동안 대상 테스트의 store가 닫히지 않은 채 레지스트리에서
-  빠지면(테스트 재시도, 조용한 store의 축출), 배치가 끝날 때 레지스트리가 그 테스트로 들고 있는 store에
-  병합한다. strict 모드에서 그 테스트가 더는 등록돼 있지 않으면 그 배치의 커버리지는 그 테스트에 남지 않는다.
+- **공유 귀속 중 store 교체·축출:** 배치를 처리하는 동안 대상 테스트가 재시도되어 store가 바뀌면, 배치가
+  끝날 때 레지스트리가 그 테스트로 들고 있는 새 store에 병합한다. store가 축출되면(조용한 store를 걷어 가는
+  reaper, store 수 상한) stop 때와 같이 축출 시점까지의 기록만 받는다.
 - **모양이 차지하는 메모리:** 모양마다 지나간 클래스의 probe 배열을 JVM이 끝날 때까지 메모리에 둔다(최대
   1,024개 모양). 기본값 `includes=*`에서 잡 한 번이 수천 클래스를 지나고 실행마다 조금씩 달라지면 수백 MB가 될
   수 있다(추정). 그런 서비스는 `includes`를 애플리케이션 패키지로 좁힌다. 상한에 닿으면 경고를 한 번 남긴다.
@@ -577,9 +579,18 @@ Spring Batch 샘플에서 따로 확인된 것:
 
 ## 12. 코드 품질 리뷰와 요구사항명세 리뷰 (2026-12-22)
 
-rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구사항명세를 다시 리뷰했다. 리뷰어는 코드가 Claude
-Fable·GPT Sol, 요구사항명세가 Claude Fable·GPT Sol이다. 판정은 코드 리뷰가 조건부 승인 1건·수정 필요 1건,
-요구사항명세 리뷰가 조건부 승인 2건이었다. 고친 결함은 모두 실패하는 테스트를 먼저 쓰고 고쳤다.
+rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구사항명세를 다시 리뷰했다. 고친 결함은 모두
+실패하는 테스트를 먼저 쓰고 고쳤다.
+
+| 대상 | 리뷰어 | 판정 |
+|---|---|---|
+| 코드 전체 변경분 | Claude Fable | 조건부 승인 |
+| 코드 전체 변경분 | GPT Sol | 수정 필요 |
+| 코드 전체 변경분 | Gemini 자리 | Neon과 Carbon이 각각 10분 시간 초과로 실패했다. 폴백 모델(GLM-5)의 출력은 중간에 잘렸고, 읽을 수 있는 지적 2건은 코드와 달라 기각했다(아래 표) |
+| 요구사항명세 | Claude Fable | 조건부 승인 |
+| 요구사항명세 | GPT Sol | 조건부 승인 |
+| 요구사항명세 | Gemini Carbon(Neon 시간 초과 뒤 폴백) | 수정 필요. 고쳐 쓰기 전의 판을 읽어, 지적 대부분은 이미 반영된 뒤였다 |
+| 리뷰 반영으로 고친 코드(이 표의 수정분) | GPT Terra | 수정 필요(지적 2건: 1건 반영, 1건 기각) |
 
 | 항목 | 지적한 리뷰어 | 처리 | 반영 위치 / 기각 근거 |
 |---|---|---|---|
@@ -601,4 +612,8 @@ Fable·GPT Sol, 요구사항명세가 Claude Fable·GPT Sol이다. 판정은 코
 | 리포트 시점 경로를 손으로 쓴 픽스처로만 검증 | 명세 1 | 반영 | `BatchAndScheduleForkedE2E#reportTimeMergeTakesRealAgentOutputAndARealTestkitWindow`(실제 에이전트 출력 + 실제 테스트킷 구간 파일) |
 | 계획에 BSA-REQ-040 매핑과 나중에 추가된 테스트가 없음 | 명세 1 | 반영 | 계획 과제 8·10·11·13 |
 | 변환에 실제로 실패하는 클래스로 "경고 후 계속"을 보는 통합 테스트 | 명세 1 | **기각** | 변환을 일부러 실패시키는 타입을 안정적으로 만들기 어렵다. 보고 코드의 단위 테스트와 회귀 테스트 2건으로 나눠 확인한다(요구사항 BSA-REQ-041) |
+| 섞인 배치의 대상 store가 축출되고 그 테스트가 더는 등록돼 있지 않으면 여전히 죽은 store에 병합됨 | 수정분 리뷰(GPT Terra) | 반영 | reaper의 마지막 flush와 cap 축출이 진행 중인 배치의 그때까지 기록을 받아 쓴다. 요구사항 005-2, 005-3. `EvictionDuringSharedBatchTest` |
+| 리포트 exec에 이미 있는 클래스에 모양을 더할 때 `ExecutionDataStore.put`이 기존 probe를 덮어씀 | 수정분 리뷰(GPT Terra) | **기각** | JaCoCo의 `put`은 같은 클래스 id가 있으면 OR 병합한다. 같은 클래스에 서로 다른 probe를 둔 테스트(`ScheduledWindowMergerTest#sameClassInTheReportAndTheShapeIsOred`)를 추가해 확인했고 통과한다 |
+| 배치가 끝날 때 `detachLiveSource`가 false여도 병합해 두 번 셈 | Gemini 자리 폴백(GLM-5) | **기각** | 코드는 false이면 그 대상을 건너뛴다(`continue`) |
+| `SHARED_IN_PROGRESS`를 finally에서 지워야 함 | Gemini 자리 폴백(GLM-5) | **기각** | 공유 분기의 첫 문장에서 지우고, 그 앞에는 예외를 던질 코드가 없다 |
 

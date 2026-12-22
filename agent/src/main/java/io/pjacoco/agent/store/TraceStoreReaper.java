@@ -108,8 +108,7 @@ public final class TraceStoreReaper {
                 state[IDX_FLUSHED_AT] = now;
             } else if (now - flushedAt >= graceMillis) {
                 // Grace period elapsed: final flush-on-evict, then evict.
-                reg.flushStore(key);
-                reg.evictWithoutFlush(key);
+                reg.flushAndEvict(key);
                 local.remove(key);
             }
         }
