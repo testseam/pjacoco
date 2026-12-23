@@ -12,6 +12,7 @@ import net.bytebuddy.asm.Advice;
  * Installs the JUnit 4 zero-touch path: body-only advice on
  * {@code org.junit.runners.ParentRunner.runLeaf(Statement, Description, RunNotifier)}. In an
  * out-of-process app JVM {@code ParentRunner} is never loaded, so the advice simply never matches.
+ * {@code RunNotifier} is woven as well, for the test's result ({@link RunNotifierAdvice}).
  * Reuses the {@code ServletInboundActivator} pattern. Gated by {@code junit4Auto} in {@code Bootstrap}.
  */
 public final class JUnit4InboundActivator implements InboundActivator {
@@ -24,6 +25,12 @@ public final class JUnit4InboundActivator implements InboundActivator {
                 .type(named("org.junit.runners.ParentRunner"))
                 .transform((builder, type, classLoader, module, pd) -> builder.visit(
                         Advice.to(RunLeafAdvice.class).on(named("runLeaf").and(takesArguments(3)))))
+                .type(named("org.junit.runner.notification.RunNotifier"))
+                .transform((builder, type, classLoader, module, pd) -> builder
+                        .visit(Advice.to(RunNotifierAdvice.Started.class).on(named("fireTestStarted").and(takesArguments(1))))
+                        .visit(Advice.to(RunNotifierAdvice.Failed.class).on(named("fireTestFailure").and(takesArguments(1))))
+                        .visit(Advice.to(RunNotifierAdvice.AssumptionFailed.class)
+                                .on(named("fireTestAssumptionFailed").and(takesArguments(1)))))
                 .installOn(inst);
     }
 }

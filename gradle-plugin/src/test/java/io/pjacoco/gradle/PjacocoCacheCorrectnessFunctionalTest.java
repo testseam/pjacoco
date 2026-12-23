@@ -85,7 +85,7 @@ class PjacocoCacheCorrectnessFunctionalTest {
               + "    id(\"dev.testseam.pjacoco\")\n"
               + "}\n"
               + "repositories {\n"
-              + "    mavenCentral()\n"
+              + "    " + ItSupport.CENTRAL_WITHOUT_PJACOCO + "\n"
               + "    flatDir { dirs(\"" + repo.toUri().getPath() + "\") }\n"
               + "}\n"
               + "dependencies {\n"

@@ -15,31 +15,41 @@ import org.junit.runner.Description;
  * @Rule public final PjacocoRule pjacoco = new PjacocoRule();
  * }</pre>
  *
+ * A test marked {@link CoversScheduled} also takes the coverage of scheduled runs.
+ *
  * Pair it with a client adapter (e.g. {@code PjacocoRestAssured}) so outbound requests carry the
  * {@code baggage: test.id=...} header.
  */
 public final class PjacocoRule extends TestWatcher {
 
+    private volatile String result = "skipped";
+
     @Override
     protected void starting(Description description) {
         String testId = testId(description);
+        result = "skipped";
         Pjacoco.setCurrentTestId(testId);
-        Pjacoco.start(testId, null);
+        Pjacoco.start(testId, null, ScheduledSupport.coversScheduled(description));
     }
 
     @Override
     protected void succeeded(Description description) {
-        Pjacoco.stop(testId(description), "passed");
+        result = "passed";
     }
 
     @Override
     protected void failed(Throwable e, Description description) {
-        Pjacoco.stop(testId(description), "failed");
+        result = "failed";
     }
 
+    /** Called for every outcome, a failed assumption included: a started test must always be stopped. */
     @Override
     protected void finished(Description description) {
-        Pjacoco.clearCurrentTestId();
+        try {
+            Pjacoco.stop(testId(description), result);
+        } finally {
+            Pjacoco.clearCurrentTestId();
+        }
     }
 
     private static String testId(Description description) {

@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.runner.Description;
 import org.junit.runners.model.Statement;
@@ -74,6 +75,43 @@ class PjacocoRuleTest {
         };
         assertThrows(AssertionError.class, () -> rule.apply(base, desc).evaluate());
         assertEquals("/__coverage__/test/stop?testId=io.pjacoco.testkit.junit4.PjacocoRuleTest%24SampleSuite%23boom&result=failed", queries.get(1));
+        assertNull(Pjacoco.currentTestId());
+    }
+
+    @CoversScheduled static class MarkedSuite { static class Nested { } }
+    static class MarkedSubclass extends MarkedSuite { }
+
+    private static Statement doingNothing() {
+        return new Statement() { public void evaluate() { } };
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-026: PjacocoRule starts a marked test with scheduled=true, an unmarked one without")
+    void aMarkedTestIsStartedWithScheduled() throws Throwable {
+        java.lang.annotation.Annotation mark = MarkedSuite.class.getAnnotation(CoversScheduled.class);
+        PjacocoRule rule = new PjacocoRule();
+        rule.apply(doingNothing(), Description.createTestDescription(SampleSuite.class, "onMethod", mark)).evaluate();
+        rule.apply(doingNothing(), Description.createTestDescription(MarkedSuite.class, "onClass")).evaluate();
+        rule.apply(doingNothing(), Description.createTestDescription(MarkedSubclass.class, "inherited")).evaluate();
+        rule.apply(doingNothing(), Description.createTestDescription(MarkedSuite.Nested.class, "enclosing")).evaluate();
+        rule.apply(doingNothing(), Description.createTestDescription(SampleSuite.class, "unmarked")).evaluate();
+
+        for (int test = 0; test < 5; test++) {
+            String start = queries.get(2 * test);
+            assertEquals(test < 4, start.endsWith("&scheduled=true"), start);
+        }
+    }
+
+    @Test
+    void aSkippedTestIsStoppedToo() {
+        PjacocoRule rule = new PjacocoRule();
+        Statement assumptionFails = new Statement() {
+            public void evaluate() { org.junit.Assume.assumeTrue(false); }
+        };
+        assertThrows(org.junit.AssumptionViolatedException.class, () -> rule.apply(assumptionFails,
+                Description.createTestDescription(SampleSuite.class, "notHere")).evaluate());
+        assertEquals(2, queries.size(), queries.toString());
+        assertEquals("/__coverage__/test/stop?testId=io.pjacoco.testkit.junit4.PjacocoRuleTest%24SampleSuite%23notHere&result=skipped", queries.get(1));
         assertNull(Pjacoco.currentTestId());
     }
 }
