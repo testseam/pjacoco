@@ -148,8 +148,12 @@ class OwnerBlackBoxIT {
 > 제어 주소만 전달합니다.
 >
 > ```kotlin
-> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }   // -Dpjacoco.control-url=…
+> tasks.named<JavaExec>("bootRun") { doFirst { jvmArgs(pjacoco.agentJvmArg.get()) } }   // 서버를 Gradle로 띄울 때
+> tasks.register("printAgentArg") { doLast { println(pjacoco.agentJvmArg.get()) } }     // 스크립트로 띄울 때 쓸 값 출력
+> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }         // -Dpjacoco.control-url=…
 > ```
+>
+> 이 인자의 출력 디렉터리는 `build/pjacoco`입니다. 바꾸려면 `pjacoco { destfile.set(layout.buildDirectory.dir("…")) }`.
 >
 > 테스트 태스크까지 `attachTo`에 넣으면 테스트 JVM에도 에이전트가 연결되어 서버와 같은 포트·같은 출력
 > 디렉터리를 씁니다. 이때 테스트 JVM이 같은 이름의 `<testId>.exec`를 써서 서버가 쓴 파일을 대체할 수 있습니다.
@@ -174,6 +178,13 @@ class OwnerBlackBoxIT {
 > Gradle 플러그인 id `dev.testseam.pjacoco`, Maven 플러그인 `dev.testseam.pjacoco:pjacoco-maven-plugin`. 전부
 > Maven Central과 Gradle Plugin Portal에서 바로 받아집니다(로컬 설치 불필요) — 배포 절차·검증은
 > [`docs/PUBLISHING.md`](docs/PUBLISHING.md) 참고.
+
+> ⚠️ **v3.0.0 이하의 알려진 문제.** 앱이 `java.util.logging`의 루트 레벨을 INFO보다 높이면(예: Spring Boot의
+> `logging.level.root=WARN`), 그 뒤에 처음 쓰이는 클래스가 `$jacocoInit`에서
+> `ClassCastException: java.lang.Long cannot be cast to [Z`로 초기화에 실패합니다. Gradle 테스트 태스크의 Spring
+> Boot 앱에서 확인했습니다. v3.0.0 다음 릴리스에서 고쳤습니다. 그 전 버전에서는 `logging.level.jacoco-runtime=TRACE`를
+> 더하면 피할 수 있습니다. JBoss LogManager나 Log4j의 JUL 브리지처럼 `java.util.logging.manager`를 바꾼 JVM에는 이
+> 수정이 적용되지 않고, 에이전트가 시작할 때 그 사실을 경고합니다.
 
 ## 인-프로세스 per-test 커버리지 (서블릿 경계 없이)
 
@@ -390,12 +401,14 @@ ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, valu
 record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // Kafka 헤더 값은 UTF-8 바이트
 ```
 
-JMS는 문자열 프로퍼티, AMQP는 메시지 헤더에서 같은 이름으로 읽습니다. 빌드 플러그인으로 에이전트를 연결했다면
+JMS는 문자열 프로퍼티, AMQP는 메시지 헤더(`messageProperties.setHeader("x-test-id", testId)`)에서 같은 이름으로
+읽습니다. 빌드 플러그인으로 에이전트를 연결했다면
 `agentOptions`로 줍니다(Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`, Maven
 `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
 
 **배치 리스너** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; v3.0.0 다음 릴리스부터)는
-한 번의 호출이 여러 레코드를 처리하므로, 배치 안의 헤더 값으로 귀속을 정합니다.
+한 번의 호출이 여러 레코드를 처리하므로, 배치 안의 헤더 값으로 귀속을 정합니다. AMQP에서는 리스너가
+`List<Message>`를 받는 구성이 대상입니다(컨테이너 팩토리의 `setBatchListener(true)` + `setConsumerBatchEnabled(true)`).
 
 | 배치 안의 헤더 값 | 귀속 |
 |---|---|
@@ -407,18 +420,26 @@ JMS는 문자열 프로퍼티, AMQP는 메시지 헤더에서 같은 이름으�
 
 - 사이드카에 `sharedBatches`가 있으면 그 테스트의 `.exec`에는 같은 배치에 있던 다른 테스트의 레코드 처리분이
   함께 들어 있습니다. 값이 섞인 배치였다면 받은 테스트가 하나뿐이어도 오릅니다.
-- 섞인 배치의 수는 JVM 종료 시 로그의 `[pjacoco] summary:` 줄에 `mixedBatches`로 나옵니다.
-- `autoRegister=true`에서는 `start`되지 않은 값도 테스트로 만들어져 함께 받습니다.
-- 테스트별로 정확히 나누려면 배치에 한 테스트의 레코드만 들어가게 하세요(예: 테스트마다 다른 토픽이나 파티션 키).
-- Spring Kafka 3.2의 `@KafkaListener` 배치 리스너(`List<ConsumerRecord>`)를 내장 브로커(EmbeddedKafka)에 연결해
-  위 표의 첫 두 행과, 끝난 테스트·`start`되지 않은 테스트·헤더 없는 레코드가 섞인 경우를 확인했습니다.
+- JVM 종료 시 로그의 `[pjacoco] summary:` 줄에서 `mixedBatches`는 진행 중인 테스트가 함께 받은 섞인 배치의 수,
+  `unsafeTestKeys`는 경로처럼 생긴 값의 수, `rejected`는 진행 중이 아니어서 거부된 값의 수입니다. 경로처럼 생긴
+  값은 경고 줄 없이 이 숫자로만 드러납니다.
+- 표에서 귀속하지 않는다고 한 처리분은, 그 순간 진행 중인 테스트가 하나뿐이면 그 테스트 사이드카의
+  `droppedProbes`로 집계될 수 있습니다([범위](#범위)의 배경 스레드 항목과 같은 규칙).
+- `autoRegister=true`에서는 `start`되지 않은 값과 이미 `stop`된 값도 새 테스트로 만들어져 함께 받습니다.
+- 테스트별로 정확히 나누려면 리스너 호출 한 번에 한 테스트의 레코드만 들어가게 하세요. 테스트마다 다른 토픽을
+  쓰는 것이 확실합니다. 파티션으로 나누려면 파티션마다 컨슈머가 따로 있어야 합니다(예: `concurrency`를 파티션
+  수로). 컨슈머 하나가 여러 파티션을 읽으면 한 번의 poll에 여러 파티션의 레코드가 섞여 옵니다.
+- 확인한 구성: Spring Kafka 3.2의 `@KafkaListener` 배치 리스너(`List<ConsumerRecord>`, `ConsumerRecords`)와
+  Spring AMQP의 배치 `@RabbitListener`(`List<Message>`). 브로커는 내장 브로커(EmbeddedKafka)와 별도 프로세스
+  (Kafka 3.9, RabbitMQ 4), 리스너는 테스트 JVM 안과 별도 JVM 양쪽입니다. 위 표의 다섯 행을 모두 확인했습니다.
 
 ## 스케줄 실행의 테스트별 귀속
 
 > **버전.** 이 절의 기능은 v3.0.0에 없습니다. v3.0.0 에이전트는 `scheduleCapture`를 `unknown option` 경고와
 > 함께 무시합니다. v3.0.0 다음 릴리스부터 들어가며, 그 전에는 소스에서 빌드한 에이전트와 테스트킷이
 > 필요합니다. 로컬 저장소에 설치할 때는 `./scripts/install-local.sh 3.0.1-SNAPSHOT`처럼 다른 버전 이름을
-> 지정하세요. 버전을 주지 않으면 3.0.0으로 설치되어 Maven Central의 3.0.0과 구별되지 않습니다.
+> 지정하고, 빌드 스크립트의 플러그인·테스트킷 버전도 그 이름으로 맞추세요(Maven 플러그인은 자기와 같은 버전의
+> 에이전트를 연결합니다). 버전을 주지 않으면 3.0.0으로 설치되어 Maven Central의 3.0.0과 구별되지 않습니다.
 
 스케줄러가 시계로 시작한 실행(Spring `@Scheduled`, Quartz `Job`)에는 테스트 식별 값을 실어 올 헤더도
 부모 trace도 없습니다. 그래서 기본 동작에서는 그 코드가 어느 테스트의 `.exec`에도 들어가지 않습니다.
@@ -447,12 +468,26 @@ void 만료된_주문은_야간_잡이_취소한다() {
 
 테스트킷 없이 쓰는 경우에는 `POST /__coverage__/test/start?testId=…&scheduled=true`(블랙박스) 또는
 `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다.
-`scheduled` 값은 `true`만 인식합니다. JUnit 4에는 표시용 애너테이션이 없습니다. 테스트킷 코어의
-`io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)`를 직접 부르거나 `scheduleAttribution=all`을 씁니다.
+`scheduled` 값은 `true`만 인식합니다.
+
+**JUnit 4.** 표시용 애너테이션이 없습니다. 구성에 맞는 방법 하나를 씁니다.
+
+- **앱이 테스트 JVM 안에서 뜨는 경우(에이전트의 JUnit 4 자동 처리, 기본값):** `@Before`에서
+  `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)`를 부릅니다. testId는 `<클래스 전체 이름>#<메서드 이름>`
+  입니다. 이 클래스는 `dev.testseam.pjacoco:pjacoco-agent`에 있으므로 컴파일 전용 의존성(`testCompileOnly`)으로 더합니다.
+- **테스트의 시작과 끝을 `Pjacoco.start`/`Pjacoco.stop`으로 직접 부르는 경우:** 시작을
+  `io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)`로 바꿉니다(`pjacoco-testkit`).
+- **테스트를 가릴 필요가 없으면:** `scheduleAttribution=all`. `@Rule PjacocoRule`에는 표시하는 방법이 없으므로
+  룰을 쓰는 스위트도 이 옵션을 씁니다.
+
+`Pjacoco.start(…, true)`를 JUnit 4 자동 처리나 `PjacocoRule`에 덧붙여 부르지 마세요. 같은 testId를 다시 시작한
+것으로 처리되어(`retry overwrite` 경고) 테스트 자신의 커버리지가 빠집니다.
 
 에이전트에 `scheduleCapture=true`가 없으면 위 표시는 아무 일도 하지 않습니다. 이때 에이전트가 도는 JVM의
 로그에 `[pjacoco][WARN] … scheduleCapture=true …` 경고가 한 번 나옵니다(별도 서버 구성이면 서버 로그). 표시한
-테스트의 사이드카에 `scheduledRuns`가 없다면 이 경고부터 확인하세요.
+테스트의 사이드카에 `scheduledRuns`가 없다면 이 경고부터 확인하세요. 앱이 테스트 JVM 안에서 뜨는 구성에서
+Gradle은 테스트 JVM의 stderr를 콘솔에 보여 주지 않으므로 테스트 리포트(`build/reports/tests`,
+`build/test-results/**/*.xml`)에서 찾습니다. Maven surefire는 콘솔에도 보여 줍니다.
 
 **빌드 플러그인으로 에이전트를 연결하는 경우.** 플러그인 설정에 항목이 따로 없는 에이전트 옵션
 (`scheduleCapture`·`scheduleAttribution`·`testKeyHeader` 등)은 `agentOptions`에 이름으로 넣습니다. 자세한 규칙은
@@ -467,7 +502,7 @@ pjacoco {
 ```
 
 ```xml
-<plugin>
+<plugin>   <!-- 빠른 시작의 플러그인 선언(버전, prepare-agent 실행)에 agentOptions를 더한다 -->
   <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId>
   <configuration>
     <agentOptions>
@@ -483,12 +518,14 @@ pjacoco {
 ```
 coverage/_scheduled/
   com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <잡 이름>-<이름 해시>-<모양 해시>.exec
+  quartz-reports.nightly-aeba5d70-41e62d50a990.exec               # Quartz 잡은 quartz-<그룹>.<잡 이름>-…
   runs-<pid>-<nonce>-000000.tsv                                   # 시작<TAB>끝<TAB>exec 이름 (시각은 epoch 밀리초)
   overflow-<pid>-<nonce>.exec                                     # 모양이 JVM당 1,024개를 넘었을 때만
 ```
 
 색인의 한 줄은 실행 한 번이 아니라 **구간** 하나입니다. 같은 모양의 실행이 `scheduleCoalesceGapMillis` 이내로
-이어지면 한 구간으로 잇고, 구간이 길어지면 시작이 같고 끝이 늘어난 줄이 덧붙습니다.
+이어지면 한 구간으로 잇고, 구간이 길어지면 시작이 같고 끝이 늘어난 줄이 덧붙습니다. 잡의 첫 실행은 클래스
+초기화가 섞여 모양이 하나 더 생길 수 있습니다.
 
 모양이 JVM당 1,024개를 넘으면 새 모양은 따로 쓰지 않고 `overflow-…exec` 하나에 합칩니다. 그 뒤의 실행을
 받는 테스트는 실제보다 넓은 커버리지를 받을 수 있고, JVM 종료 시 로그의 `[pjacoco] summary:` 줄에서
@@ -499,8 +536,8 @@ coverage/_scheduled/
 - **제어 평면 / 인-프로세스** (에이전트가 테스트의 시작·끝을 아는 경우): 테스트가 stop될 때 에이전트가
   바로 합칩니다. 사이드카의 `scheduledRuns`(테스트 구간과 겹친 색인 구간 수)·`scheduledShapes`(그 모양 수)로
   확인합니다. 종료 로그 요약 줄의 `scheduledRuns`는 단위가 달라 실행 횟수이고, `scheduledRunsMerged`는
-  테스트들에 합친 구간 수의 합입니다. 겹친 실행이 없고 테스트 자신의 커버리지도 없으면 `.exec`와 사이드카는
-  만들어지지 않습니다.
+  테스트들에 합친 구간 수의 합입니다. 겹친 실행이 없고 테스트 자신의 커버리지와 그 테스트에 집계된
+  `droppedProbes`도 없으면 `.exec`와 사이드카는 만들어지지 않습니다.
 - **trace 모드 / 여러 서비스** (에이전트가 테스트 경계를 모르는 경우): 테스트킷이 테스트의 시간 구간을
   남기고(`-Dpjacoco.test-windows=<디렉터리>`), 병합 CLI가 리포트 시점에 합칩니다.
 
@@ -527,8 +564,10 @@ coverage/_scheduled/
   `TaskScheduler.schedule(Runnable)` 직접 호출, `ScheduledExecutorService`, 리액티브·코루틴 `@Scheduled`는
   대상이 아닙니다. `@Scheduled`는 실제 앱에서 Spring Framework 6.1(Boot 3.3)과 7.0(Boot 4.0)으로, 추적기
   없이 / OpenTelemetry javaagent(2.11, 2.34) / Micrometer + Brave와 함께 확인했습니다. Quartz는 실제 스케줄러(2.5,
-  Spring 7.1의 `QuartzJobBean`)로 추적기 없이 / OpenTelemetry javaagent와 함께 확인했습니다. Quartz가
-  `execute` 전에 하는 잡 객체 생성과 속성 주입(생성자, setter)은 잡히지 않습니다.
+  Spring 7.1의 `QuartzJobBean`)로 추적기 없이 / OpenTelemetry javaagent와 함께, 그리고 Quartz 2.3(Boot 3.3)의
+  `QuartzJobBean`과 `Job` 구현으로 확인했습니다. Quartz가 `execute`를 부르기 전에 하는 일(잡 객체의 생성자, 잡
+  팩토리의 속성 주입)은 잡히지 않습니다. `QuartzJobBean`은 `execute` 안에서 JobDataMap 값을 setter로 넣으므로
+  그 setter는 잡힙니다.
 - 메모리 색인은 최근 65,536구간, 디스크 색인은 JVM당 최근 1,000,000줄을 유지합니다. 그보다 오래된 범위에
   걸친 테스트는 사이드카의 `scheduledRunsTruncated`나 병합 CLI의 경고로 드러납니다.
 

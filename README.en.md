@@ -152,8 +152,13 @@ class OwnerBlackBoxIT {
 > launch command, leave the test task out of `attachTo`, and pass it the control address only.
 >
 > ```kotlin
-> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }   // -Dpjacoco.control-url=…
+> tasks.named<JavaExec>("bootRun") { doFirst { jvmArgs(pjacoco.agentJvmArg.get()) } }   // server started by Gradle
+> tasks.register("printAgentArg") { doLast { println(pjacoco.agentJvmArg.get()) } }     // value for a launch script
+> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }         // -Dpjacoco.control-url=…
 > ```
+>
+> The output directory in that argument is `build/pjacoco`; change it with
+> `pjacoco { destfile.set(layout.buildDirectory.dir("…")) }`.
 >
 > With the test task in `attachTo` as well, the test JVM also gets an agent on the same port and the same
 > output directory. The test JVM can then write a `<testId>.exec` of the same name that replaces the one
@@ -179,6 +184,14 @@ class OwnerBlackBoxIT {
 > Gradle plugin id `dev.testseam.pjacoco`, Maven plugin `dev.testseam.pjacoco:pjacoco-maven-plugin`. Everything
 > resolves straight from Maven Central and the Gradle Plugin Portal (no local install needed) —
 > publishing procedure and validation: [`docs/PUBLISHING.md`](docs/PUBLISHING.md).
+
+> ⚠️ **Known problem up to v3.0.0.** When the application raises the root level of `java.util.logging` above
+> INFO (for example Spring Boot with `logging.level.root=WARN`), the classes used for the first time after
+> that fail to initialize with `ClassCastException: java.lang.Long cannot be cast to [Z` in `$jacocoInit`. Seen
+> with a Spring Boot application in a Gradle test task. Fixed in the release after v3.0.0. On earlier versions,
+> adding `logging.level.jacoco-runtime=TRACE` avoids it. The fix does not apply in a JVM whose
+> `java.util.logging.manager` was replaced (JBoss LogManager, the Log4j JUL bridge); the agent warns about
+> that when it starts.
 
 ## In-process per-test coverage (no servlet boundary)
 
@@ -398,12 +411,15 @@ ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, valu
 record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // a Kafka header value is UTF-8 bytes
 ```
 
-For JMS the name is read as a string property, for AMQP as a message header. When a build plugin attaches
+For JMS the name is read as a string property, for AMQP as a message header
+(`messageProperties.setHeader("x-test-id", testId)`). When a build plugin attaches
 the agent, pass the option through `agentOptions` (Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`,
 Maven `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
 
 A **batch listener** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; from the release
-after v3.0.0) handles several records in one call, so the header values in the batch decide.
+after v3.0.0) handles several records in one call, so the header values in the batch decide. For AMQP this
+is a listener that receives a `List<Message>` (`setBatchListener(true)` + `setConsumerBatchEnabled(true)` on
+the container factory).
 
 | Header values in the batch | Attribution |
 |---|---|
@@ -415,21 +431,30 @@ after v3.0.0) handles several records in one call, so the header values in the b
 
 - If a sidecar has `sharedBatches`, that test's `.exec` also holds what the other tests' records in the same
   batch did. It goes up for a mixed batch even when only one test took it.
-- The number of mixed batches is `mixedBatches` in the `[pjacoco] summary:` log line at JVM shutdown.
-- With `autoRegister=true` a value that was never started becomes a test and takes its share.
-- To split exactly per test, keep each batch to the records of one test (for example a topic or a partition
-  key per test).
-- Checked with a Spring Kafka 3.2 `@KafkaListener` batch listener (`List<ConsumerRecord>`) on an embedded
-  broker (EmbeddedKafka): the first two rows of the table, and batches mixed with an ended test, a test that
-  was never started, and a record without the header.
+- In the `[pjacoco] summary:` log line at JVM shutdown, `mixedBatches` counts the mixed batches that running
+  tests shared, `unsafeTestKeys` the values that looked like a path, and `rejected` the values refused because
+  no such test was running. A path-like value shows up only in that number; there is no warning line.
+- Work the table says goes to no test can still be counted as `droppedProbes` in the sidecar of a test, when
+  that test is the only one running at that moment (the same rule as the background-thread item under
+  [Scope](#scope)).
+- With `autoRegister=true` a value that was never started, and one that was already stopped, becomes a new
+  test and takes its share.
+- To split exactly per test, keep each listener call to the records of one test. A topic per test is the
+  sure way. Splitting by partition needs a consumer of its own per partition (for example `concurrency` equal
+  to the number of partitions): one consumer reading several partitions gets their records mixed in one poll.
+- Checked with: Spring Kafka 3.2 `@KafkaListener` batch listeners (`List<ConsumerRecord>`, `ConsumerRecords`)
+  and a Spring AMQP batch `@RabbitListener` (`List<Message>`); an embedded broker (EmbeddedKafka) and brokers
+  in their own process (Kafka 3.9, RabbitMQ 4); the listener inside the test JVM and in a JVM of its own. All
+  five rows of the table were checked.
 
 ## Per-test attribution of scheduled executions
 
 > **Version.** This section is not in v3.0.0: a v3.0.0 agent ignores `scheduleCapture` with an
 > `unknown option` warning. It ships in the release after v3.0.0; until then you need an agent and testkit
 > built from source. When installing them into your local repository, give another version name, e.g.
-> `./scripts/install-local.sh 3.0.1-SNAPSHOT`. Without one they install as 3.0.0 and cannot be told apart
-> from the 3.0.0 on Maven Central.
+> `./scripts/install-local.sh 3.0.1-SNAPSHOT`, and use that version for the plugin and the testkit in your
+> build (the Maven plugin attaches the agent of its own version). Without a version they install as 3.0.0
+> and cannot be told apart from the 3.0.0 on Maven Central.
 
 An execution the scheduler starts by the clock (Spring `@Scheduled`, a Quartz `Job`) has neither a header
 nor a parent trace to carry a test id, so by default its code reaches no test's `.exec`.
@@ -458,14 +483,28 @@ void expiredOrdersAreCancelledByTheNightlyJob() {
 
 Without the testkit, mark the test with `POST /__coverage__/test/start?testId=…&scheduled=true` (black box)
 or `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` (in-process, after `activate`). Only the
-value `true` is recognized for `scheduled`. JUnit 4 has no marker annotation: call
-`io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)` of the testkit core yourself, or use
-`scheduleAttribution=all`.
+value `true` is recognized for `scheduled`.
+
+**JUnit 4.** There is no marker annotation. Use the one way that fits your setup.
+
+- **Application started inside the test JVM (the agent's automatic JUnit 4 handling, the default):** call
+  `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` in `@Before`. The testId is
+  `<fully qualified class name>#<method name>`. The class is in `dev.testseam.pjacoco:pjacoco-agent`; add it
+  as a compile-only dependency (`testCompileOnly`).
+- **You call `Pjacoco.start` / `Pjacoco.stop` yourself:** start with
+  `io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)` instead (`pjacoco-testkit`).
+- **No need to tell tests apart:** `scheduleAttribution=all`. `@Rule PjacocoRule` has no way to mark a test, so
+  a suite that uses the rule takes this option too.
+
+Do not call `Pjacoco.start(…, true)` on top of the automatic JUnit 4 handling or of `PjacocoRule`. It is taken
+as a restart of the same testId (`retry overwrite` warning) and the test loses its own coverage.
 
 Without `scheduleCapture=true` on the agent the marks above do nothing. The agent then logs a
 `[pjacoco][WARN] … scheduleCapture=true …` warning once, in the JVM it runs in (the server's log when the
 server is a separate process). If the sidecar of a marked test has no `scheduledRuns`, look for that warning
-first.
+first. When the application runs inside the test JVM, Gradle does not show the test JVM's stderr on the
+console: look in the test report (`build/reports/tests`, `build/test-results/**/*.xml`). Maven surefire shows
+it on the console as well.
 
 **When a build plugin attaches the agent.** Agent options the plugin settings have no entry of their own for
 (`scheduleCapture`, `scheduleAttribution`, `testKeyHeader`, …) go into `agentOptions` by name. The rules are
@@ -480,7 +519,7 @@ pjacoco {
 ```
 
 ```xml
-<plugin>
+<plugin>   <!-- the plugin declaration of the quick start (version, prepare-agent execution) plus agentOptions -->
   <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId>
   <configuration>
     <agentOptions>
@@ -496,13 +535,15 @@ not per execution (for example an idle tick and a tick that did work). An index 
 ```
 coverage/_scheduled/
   com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <job name>-<hash of the name>-<hash of the shape>.exec
+  quartz-reports.nightly-aeba5d70-41e62d50a990.exec               # a Quartz job: quartz-<group>.<job name>-…
   runs-<pid>-<nonce>-000000.tsv                                   # start<TAB>end<TAB>exec name (times in epoch milliseconds)
   overflow-<pid>-<nonce>.exec                                     # only past 1,024 shapes in a JVM
 ```
 
 One line of the index is an **interval**, not one execution. Executions of the same shape that follow each
 other within `scheduleCoalesceGapMillis` are joined into one interval, and as the interval grows, lines
-with the same start and a later end are appended.
+with the same start and a later end are appended. The first execution of a job can add one more shape,
+because class initialization is part of it.
 
 Past 1,024 shapes in a JVM a new shape is not written on its own but merged into the single
 `overflow-…exec`. A test that takes a later execution can then get wider coverage than the execution really
@@ -514,7 +555,8 @@ had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM sh
   stops. Check `scheduledRuns` (index intervals that overlap the test's window) and `scheduledShapes` (their
   shapes) in the sidecar. `scheduledRuns` in the shutdown summary line has a different unit, the number of
   executions; `scheduledRunsMerged` there is the sum of the intervals merged into tests. A test with no
-  overlapping execution and no coverage of its own gets no `.exec` and no sidecar.
+  overlapping execution, no coverage of its own and no `droppedProbes` counted against it gets no `.exec` and
+  no sidecar.
 - **Tracer mode / several services** (the agent does not see test boundaries): the testkit writes each
   test's window (`-Dpjacoco.test-windows=<dir>`) and the merge CLI merges at report time.
 
@@ -542,8 +584,10 @@ had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM sh
   `@Scheduled`. `@Scheduled` was verified on real applications with Spring Framework 6.1 (Boot 3.3) and
   7.0 (Boot 4.0): with no tracer, with the OpenTelemetry javaagent (2.11, 2.34) and with Micrometer + Brave.
   Quartz was verified with a real scheduler (2.5, `QuartzJobBean` of Spring 7.1), with no tracer and with the
-  OpenTelemetry javaagent. What Quartz does before `execute` — creating the job object and injecting its
-  properties (constructor, setters) — is not captured.
+  OpenTelemetry javaagent, and with Quartz 2.3 (Boot 3.3) for a `QuartzJobBean` and a plain `Job`. What
+  Quartz does before it calls `execute` — the job's constructor, property injection by the job factory — is
+  not captured. `QuartzJobBean` applies the JobDataMap values through setters inside `execute`, so those
+  setters are captured.
 - The in-memory index keeps the latest 65,536 intervals, the on-disk index the latest 1,000,000 lines per
   JVM. A test reaching further back is flagged by `scheduledRunsTruncated` in its sidecar or by a warning of
   the merge CLI.

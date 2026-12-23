@@ -851,6 +851,40 @@ Gradle 플러그인이다. 자동 테스트가 아니므로 추적 매트릭스�
 OpenTelemetry javaagent, Maven 플러그인으로 스케줄 캡처를 켜서 쓰는 경로(Maven은 `samples/maven-sample`로
 `agentOptions`의 값이 에이전트에 닿는 것만 확인했다). 시나리오마다 1~2회만 돌렸다.
 
+### 독푸딩 2차 (2026-12-23)
+
+1차에서 해 보지 않은 구성을 같은 방식으로 돌렸다. README만 읽은 별도 에이전트 둘이 앱을 새로 만들어 돌렸고, 그
+산출물과 재현 프로젝트를 다시 확인했다. 환경은 JDK 17, Spring Boot 3.3.5, PR #44 시점(`05b803e`)에 빌드한
+에이전트·테스트킷·플러그인이다. 자동 테스트가 아니므로 추적 매트릭스의 상태에는 넣지 않는다.
+
+| 해 본 것 | 결과 |
+|---|---|
+| Quartz 2.3 `QuartzJobBean`과 `Job` 구현, Gradle 플러그인의 `agentOptions`, `@CoversScheduled` | 표시한 테스트만 잡의 작업 클래스를 받는다(`scheduledRuns` 3). 파일 이름은 `quartz-<그룹>.<잡 이름>-…`. 생성자와 `Job`의 setter는 잡히지 않고, `QuartzJobBean`의 JobDataMap setter는 잡힌다 |
+| JUnit 4(`SpringRunner`), 여섯 가지 방법 | 자동 처리 + `CoverageControl.claimScheduled`와 `scheduleAttribution=all`은 정상. `Pjacoco.start(…, true)`를 자동 처리나 `PjacocoRule`에 덧붙이면 재시작으로 처리돼 테스트 자신의 커버리지가 빠진다 |
+| Maven 플러그인의 `<agentOptions>`, surefire, JUnit 5 | 동작한다. 단 그때의 설치 스크립트로는 플러그인이 3.0.0 에이전트를 연결해 옵션이 무시됐다(스크립트를 고친 뒤 우회 없이 동작). `port`를 넣으면 빌드가 실패한다. 캡처 없이 표시하면 콘솔과 surefire 리포트에 경고가 나온다 |
+| 캡처 없이 `scheduleAttribution=all`, 없는 옵션 이름 (Gradle) | 시작 경고가 콘솔에 나온다. 없는 이름은 `unknown option` 경고 뒤 무시된다 |
+| Kafka 3.9 브로커(Docker), 리스너는 별도 JVM, `List<ConsumerRecord>`와 `ConsumerRecords` | README 표의 다섯 행이 모두 관측과 같다. 3파티션을 컨슈머 하나가 읽으면 한 번의 호출에 섞여 와 두 테스트가 함께 받는다. 파티션마다 컨슈머를 두면 나뉜다 |
+| RabbitMQ 4 브로커(Docker), 배치 `@RabbitListener`(`onMessageBatch`) | Kafka와 행 단위로 같다 |
+| 비배치 Kafka·AMQP 리스너 | 테스트마다 자기 핸들러만 받는다 |
+| `autoRegister=true`와 섞인 배치 | `start`되지 않은 값과 이미 `stop`된 값이 모두 새 테스트로 만들어져 받는다 |
+
+찾아서 고친 것은 설계 13.8에 있다. 이번 기능과 무관한 기존 결함 둘(로깅 설정이 앱을 깨뜨림, 설치 스크립트의 Maven
+플러그인 버전)과 README의 틀린 곳이다.
+
+고친 뒤의 확인:
+
+- `LoggingConfigForkedE2E` 5건(로깅 변경 3건은 수정 전 2건 실패)과 `ChannelLoggerTest` 3건. JDK 8 툴체인에서도 E2E 5건 통과.
+- 전체 회귀(CI `gradle` 작업과 같은 명령, JDK 17): 실패 0. 건수는 PR 본문에 적는다.
+- 독푸딩에서 실패한 프로젝트(Spring Boot + `logging.level.root=WARN`, Gradle)를 수정한 에이전트로 다시 돌려 통과.
+- CI `install-local` 작업과 같은 단계를 로컬에서 실행(`0.0.0-ci`로 설치, 설치된 POM 확인, Maven 샘플).
+- `PJACOCO_MAVEN_REPO_LOCAL=<임시> ./scripts/install-local.sh 3.0.1-SNAPSHOT` 뒤, Maven 프로젝트에서 플러그인
+  3.0.1-SNAPSHOT과 `<agentOptions><scheduleCapture>`만으로 표시한 테스트가 `scheduledRuns` 2를 받는다.
+- Java 8: 에이전트·테스트킷·Gradle 플러그인의 main 소스를 `javac --release 8`로 컴파일. JDK 8 툴체인에서
+  `BatchAndScheduleForkedE2E` 4건 통과.
+
+해 보지 않은 것: Quartz 2.5·Spring 7.1 조합의 재확인, 트레이서와 함께, JMS, `BatchingRabbitTemplate`,
+`max.poll.records`로 poll이 나뉘는 경우, 큰 배치와 동시 부하, JUnit 4 블랙박스(`PjacocoRule` + 별도 서버).
+
 ## 요구사항으로 올리지 않은 것
 
 **범위 밖(비목표와 한계).** 전체 목록은 설계 2장과 7장에 있다. 요약하면 다음은 이 사이클에서 하지 않는다.
@@ -863,8 +897,8 @@ OpenTelemetry javaagent, Maven 플러그인으로 스케줄 캡처를 켜서 쓰
   모두에 붙는다.
 - Gradle·Maven 플러그인에 새 옵션 3개의 전용 설정을 두는 일. 옵션은 이름과 값을 넘기는 `agentOptions`로
   준다(BSA-REQ-050·051).
-- 확인하지 않은 조합: Spring Framework 6.2, Quartz + Spring 6.1, 별도 프로세스 브로커를 거친 배치 리스너
-  (내장 브로커로는 독푸딩에서 확인했다. 위 "검증 기록" 참고).
+- 확인하지 않은 조합: Spring Framework 6.2. (Quartz + Spring 6.1과 별도 프로세스 브로커를 거친 배치 리스너는
+  독푸딩 2차에서 확인했다. 위 "검증 기록" 참고.)
 
 **요구사항으로 올리지 않은 설계 동작.** 설계에 있고 구현돼 있지만 따로 요구사항으로 두지 않았다.
 
