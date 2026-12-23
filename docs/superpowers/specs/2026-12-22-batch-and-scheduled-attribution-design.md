@@ -357,7 +357,8 @@ close():                                                      // 종료 훅
 - 배치 리스너는 새 옵션 없이 `testKeyHeader`를 따른다.
 - Gradle·Maven 플러그인에는 넣지 않는다. 두 플러그인은 지금도 기본 옵션(`destfile`, `port`, `includes`,
   `excludes`, `aggregate`, `junit4Auto`)만 다루고 `testKeyHeader`·`traceKeyAutoCreate`·`unattributedExec`는
-  `-javaagent` 인자로 직접 준다.
+  `-javaagent` 인자로 직접 준다. (2026-12-23에 바뀌었다. 옵션마다 설정을 두는 대신 이름과 값을 넘기는
+  `agentOptions`를 두 플러그인에 넣었다. 13장.)
 
 **메트릭 (`Metrics.summary` 끝에 덧붙임, 기존 키 이름·순서 유지).**
 `mixedBatches`, `scheduledRuns`, `scheduledShapes`, `scheduledShapeOverflow`, `scheduledRunsMerged`.
@@ -488,7 +489,7 @@ approved_with_conditions 1건이었다.
 | C1 등록된 키 + 안전하지 않은 키 | 반영 | 4.2 3번, BSA-REQ-004 (전체 차단) |
 | C1 등록된 키 + 미등록 키 | **계약으로 명시** | 차단하지 않는다. 먼저 끝난 테스트의 남은 메시지가 다른 테스트의 귀속을 실행마다 바꾸기 때문이다(4.2, BSA-REQ-003) |
 | C2 모양 exec 첫 쓰기 실패 복구 | 반영 | 4.3.2, BSA-REQ-013 |
-| C3 Gradle·Maven 플러그인에 옵션 추가 | **기각** | 두 플러그인은 지금도 고급 옵션(`testKeyHeader` 등)을 다루지 않는다. 이번 옵션만 넣으면 일관되지 않는다(4.5) |
+| C3 Gradle·Maven 플러그인에 옵션 추가 | **기각** | 두 플러그인은 지금도 고급 옵션(`testKeyHeader` 등)을 다루지 않는다. 이번 옵션만 넣으면 일관되지 않는다(4.5). 2026-12-23에 옵션별 설정이 아닌 `agentOptions` 통로로 해결했다(13장) |
 | C4 색인 줄 상한 도달 뒤 조용한 누락 | 반영 | 4.3.1 세그먼트, BSA-REQ-017, 4.4.2 경고 |
 | testseam/pjacoco main으로 rebase | 반영 (2026-12-22) | 개정 2 시점에는 하지 않았고, 구현이 끝난 뒤 v3.0.0 main 위로 옮겼다(11장) |
 
@@ -619,4 +620,84 @@ rebase와 스펙 준수 리뷰 반영(11장) 뒤에 코드 변경분과 요구�
 | 배치 종료가 "출처 떼기"와 "합치기" 사이에 있을 때 store가 닫히면 배치 기록 없이 써짐(stop·축출 모두) | 수정분 리뷰 2회차(GPT Terra) | 반영 | 떼기·합치기·세기를 store의 닫힘과 한 단계로 묶었다(`TestStore.completeLiveSource`). 요구사항 005-4, 005-5. `SharedBatchEndVersusCloseTest`(합치기를 락 밖으로 뺀 변형에서 실패하는 것을 확인) |
 | 재시도로 바뀐 store가 배치 종료 직전에 닫히면 배치 기록이 어디에도 남지 않음 | 수정분 리뷰 3회차(GPT Terra) | 반영 | 재시도로 store를 바꿀 때 진행 중인 배치를 새 store로 넘긴다(새 store가 보이기 전에). 배치 종료는 넘겨받은 store에서 마무리한다. 요구사항 005-6. `MessagingBatchAdviceTest#aRetriedTestThatStopsBeforeTheBatchEndsStillGetsTheBatch` |
 | 재시도로 store를 바꾸는 바로 그 순간(넘기기와 새 store 공개 사이)에 배치가 끝나면, 배치가 끝날 때가 아니라 새 store가 닫힐 때 병합됨 | 수정분 리뷰 4회차(GPT Terra) | **기각** | 커버리지는 빠지지 않는다. 배치는 새 store에 붙은 채로 남고, 그 store가 닫힐 때(stop, 축출, 종료 덤프) 한 번 병합되고 한 번 세어진다. exec는 어차피 닫힐 때 써지므로 디스크의 결과는 같다. 이 순간까지 맞추려면 배치가 끝날 때마다 리스너 스레드가 레지스트리 락을 잡아야 한다 |
+
+## 13. 독푸딩 뒤 추가: 플러그인의 옵션 전달과 표시 경고 (2026-12-23)
+
+### 13.1 드러난 문제
+
+README만 읽은 사용자의 입장에서 기능을 써 본 결과(요구사항명세 "검증 기록"의 독푸딩 표), 기능은 문서대로
+동작했지만 두 군데에서 사용자가 막혔다.
+
+- **플러그인으로는 켤 수 없었다.** 4.5에서 "플러그인에는 넣지 않고 `-javaagent` 인자로 직접 준다"고 정했는데,
+  플러그인 사용자에게는 그 인자를 손댈 방법이 없었다. Gradle은 `pjacoco.agentJvmArg`가 읽기 전용이라
+  `attachTo`를 포기하고 직접 연결해야 했고(시도 3번), Maven은 `pjacoco.argLine`이 따옴표로 닫혀 있어 덧붙일 수도
+  없었다. 빠른 시작이 플러그인을 권장 경로로 안내하므로, 권장 경로에서 새 기능을 쓸 수 없는 상태였다.
+- **꺼진 채로 표시하면 아무 신호가 없었다.** `scheduleCapture` 없이 `@CoversScheduled`를 붙인 테스트는 통과하고,
+  로그·사이드카·요약 어디에도 "받지 못했다"는 표시가 없었다. 위 문제와 겹치면 README 예시를 그대로 따른 사용자는
+  이유를 알 수 없다.
+
+### 13.2 플러그인의 `agentOptions` (BSA-REQ-050·051·052)
+
+| 대안 | 판단 |
+|---|---|
+| A. 새 옵션 3개에 전용 설정 추가(`scheduleCapture.set(true)`) | 기각. 4.5의 이유가 그대로다. `testKeyHeader`·`traceKeyAutoCreate` 등 이미 빠져 있는 옵션이 20개 가까이 있고, 에이전트에 옵션이 생길 때마다 두 플러그인을 고쳐야 한다 |
+| B. 이름과 값을 그대로 넘기는 통로 하나(`agentOptions`) | **채택.** 지금 빠진 옵션과 앞으로 생길 옵션을 한 번에 다룬다. 플러그인과 에이전트의 버전이 달라도 된다 |
+| C. `agentJvmArg`를 사용자가 바꿀 수 있게 열기 | 기각. `attachTo`의 주입, 제어 주소, 태스크 출력 디렉터리가 같은 값에서 나오는데 문자열을 통째로 바꾸면 서로 어긋난다 |
+
+규칙:
+
+- **붙는 곳.** 플러그인이 만드는 에이전트 인자의 끝에 `,이름=값`으로 붙는다. Gradle에서는 `attachTo` 태스크에
+  주입되는 인자와 `pjacoco.agentJvmArg`가 같은 문자열을 쓰므로 별도 서버에도 그대로 간다.
+- **순서.** 이름 순. 같은 설정이 같은 인자를 만들어야 Gradle의 태스크 입력 비교가 흔들리지 않는다. 인자는 이미
+  태스크 입력(`@Input`)이므로 옵션 값이 바뀌면 태스크가 다시 돈다.
+- **받지 않는 이름.** 플러그인이 자기 설정에서 만드는 옵션(`destfile`, 그 별칭 `destdir`, `port`, `includes`,
+  `excludes`, `aggregate`, `aggregateFile`, `junit4Auto`)은 거부하고 대신 쓸 설정을 알려 준다. `port`와
+  `destfile`은 제어 주소와 태스크 출력 디렉터리에도 쓰이므로 여기서 덮어쓰면 서로 달라진다.
+- **받지 않는 값.** 빈 값, 쉼표(에이전트가 인자를 쉼표로 나눈다), 공백·제어 문자·따옴표(Maven의 `argLine`과 셸
+  명령줄에서 인자가 쪼개지거나 깨진다). 이름은 영문자로 시작하는 영숫자만 받는다.
+- **모르는 이름.** 플러그인은 에이전트의 옵션 목록을 갖지 않는다. 에이전트가 `unknown option` 경고를 남기고
+  무시한다(기존 동작). 플러그인이 목록을 가지면 에이전트 버전을 `agentVersion`으로 바꿔 쓰는 경우에 어긋난다.
+- **실패 방식.** Gradle은 `InvalidUserDataException`, Maven은 `MojoExecutionException`으로 빌드를 멈추고 옵션
+  이름과 이유를 말한다. 조용히 빼지 않는다.
+
+두 플러그인은 서로 다른 빌드(Gradle 모듈과 독립 Maven 프로젝트)라 검증 코드를 공유하지 않고 같은 규칙을 각각
+둔다. 규칙이 어긋나지 않도록 두 쪽에 같은 경우를 넣은 테스트를 둔다(`PjacocoArgsTest`, `PrepareAgentOptionsTest`).
+
+### 13.3 표시 경고 (BSA-REQ-023)
+
+- **위치.** `TestStoreRegistry.claimScheduled`. 제어 엔드포인트(`start?scheduled=true`)와 인-프로세스
+  (`CoverageControl.claimScheduled`, `@CoversScheduled`)가 모두 이 메서드를 지난다.
+- **조건.** 스케줄 귀속이 연결되지 않았고(`scheduleCapture`가 꺼짐) 실행 중인 테스트가 표시했을 때. JVM당 한 번.
+  테스트마다 내면 표시한 테스트 수만큼 같은 줄이 반복된다.
+- **바꾸지 않는 것.** 표시 호출의 반환값과 제어 엔드포인트의 응답. 실패로 바꾸면 캡처를 일부 환경에서만 켜 두는
+  스위트가 깨진다.
+- **한계.** 경고는 에이전트가 도는 JVM의 stderr에 남는다. 별도 서버 구성에서는 서버 로그이고 테스트 JVM에는
+  신호가 없다. 테스트킷에 신호를 주려면 `start` 응답에 정보를 실어야 하는데, 구버전 테스트킷·에이전트와의 계약을
+  바꾸는 일이라 하지 않았다.
+
+### 13.4 문서
+
+- README(한·영): 메시지 리스너 절 신설(헤더 이름, 보내는 쪽 코드, 배치 규칙 표), 이 기능이 v3.0.0에 없다는 표시,
+  플러그인의 `agentOptions` 사용법, 별도 서버 구성 안내 정정(에이전트는 서버에만, 테스트에는 제어 주소만),
+  색인·사이드카·요약 숫자의 단위, 구간 파일 설명, 클래스 전체 이름, CI 설명, 설계 문서 목록.
+- 영문 README: 한글판에만 있던 트레이서 절(생명주기, 활성화, traceId → testId 매핑, 서비스 간 병합)과 옵션 7개를
+  채웠다.
+
+### 13.5 수용 테스트
+
+요구사항명세 6절이 기준이다. 바깥 루프는 다음 셋이다.
+
+- `PjacocoAgentOptionsFunctionalTest`: Gradle TestKit으로 실제 소비자 빌드를 돌리고, 실제 에이전트가 쓴
+  `manifest.json`으로 옵션이 전달됐는지 본다. 받지 않는 옵션으로 빌드가 실패하는 것도 본다.
+- `samples/maven-sample` + CI `maven-sample` 작업의 확인 단계: 실제 Maven 빌드에서 같은 것을 본다.
+- `BatchAndScheduleForkedE2E#aClaimWithoutCaptureIsWarnedOnce`: 실제 에이전트를 붙인 자식 JVM의 로그.
+
+### 13.6 하지 않은 것
+
+- 사이드카의 `scheduledRuns`(겹친 구간 수)와 종료 요약의 `scheduledRuns`(실행 횟수)는 이름이 같고 단위가 다르다.
+  이름을 바꾸면 이미 문서에 나간 필드가 바뀌므로 README에 단위를 적는 데서 그쳤다.
+- `start?…&scheduled=yes`처럼 `true`가 아닌 값은 오류 없이 무시된다(README에 `true`만 인식한다고 적었다).
+- 병합 CLI가 쓴 exec의 세션 시각이 1970-01-01이다.
+- `agentOptions`의 값에 쉼표를 넣는 방법(예: `includes`처럼 목록인 옵션). 지금 대상이 되는 옵션에는 쉼표가 드는
+  값이 없다.
 

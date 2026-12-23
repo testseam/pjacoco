@@ -10,6 +10,7 @@
 요구사항은 처음에 설계 문서 3장의 표로만 있었고, 구현이 끝난 뒤(2026-12-22) 스펙 준수 리뷰에서 따로 된
 명세가 없다는 지적을 받아 이 문서로 옮겼다. REQ-ID는 설계 3장의 `BSA-REQ-0XX`를 그대로 쓴다. 번호가
 비어 있는 곳(007~009, 019 등)은 처음부터 쓰지 않은 번호다. `BSA-REQ-018`은 이 문서를 리뷰하면서 추가했다.
+`BSA-REQ-023`과 `BSA-REQ-050`~`052`는 2026-12-23 독푸딩에서 드러난 문제로 추가했다(설계 13장).
 설계 3장의 표와 이 문서가 다르면 이 문서가 기준이다.
 
 한 요구사항이 여러 동작을 묶고 있는 곳이 있다(예: BSA-REQ-021). ID를 쪼개지 않고 수용기준에 번호를 붙여
@@ -582,12 +583,95 @@
   무시한다는 것. 그 엔드포인트는 쿼리를 이름으로 꺼내 쓰고 모르는 이름은 보지 않는다(Inspection, v3.0.0의
   `ControlEndpoint`).
 
+### 6. 빌드 플러그인의 옵션 전달과 진단 (2026-12-23 추가)
+
+독푸딩에서 README만 읽은 사용자가 빌드 플러그인으로는 `scheduleCapture`를 켤 수 없었고, 켜지 않은 채 표시한
+테스트는 아무 신호 없이 스케줄 커버리지를 받지 못했다(아래 "검증 기록"). 그 두 가지를 요구사항으로 올린다.
+
+#### BSA-REQ-023 — 캡처가 꺼진 에이전트에서 표시하면 경고
+
+- 유형: Functional
+- 우선순위: Must
+- 설명: `scheduleCapture`가 꺼진 에이전트에서 테스트가 스케줄 커버리지를 받겠다고 표시하면(`@CoversScheduled`,
+  `start?scheduled=true`, `CoverageControl.claimScheduled`), 에이전트가 원인과 고치는 방법을 담은 경고를 JVM당 한
+  번 남긴다. 표시 요청의 결과(응답 코드, 반환값)와 테스트의 exec·사이드카는 이전과 같다.
+- 수용기준:
+  - 023-1: Given 스케줄 귀속이 연결되지 않은 레지스트리와 실행 중인 테스트 둘, When 두 테스트가 차례로 표시하면,
+    Then `scheduleCapture`를 이름으로 든 경고가 한 줄만 남고 두 호출 모두 `true`를 돌려준다.
+    [`ScheduledClaimWithoutCaptureTest#aClaimWithoutCaptureIsWarnedOncePerJvm`]
+  - 023-2: Given 스케줄 귀속이 연결된 레지스트리, When 테스트가 표시하면, Then 경고가 없다.
+    [`ScheduledClaimWithoutCaptureTest#aClaimWithCaptureIsNotWarned`]
+  - 023-3: Given 실행 중이 아닌 testId, When 표시하면, Then `false`를 돌려주고 경고가 없다.
+    [`ScheduledClaimWithoutCaptureTest#aClaimForAnUnknownTestIsNotWarned`]
+  - 023-4: Given `scheduleCapture` 없이 띄운 자식 JVM에서 표시한 테스트가 둘 이상, When 자식이 끝나면, Then 자식의
+    로그에 그 경고가 정확히 한 줄 있다. `scheduleCapture=true`로 띄운 자식의 로그에는 없다.
+    [`BatchAndScheduleForkedE2E#aClaimWithoutCaptureIsWarnedOnce`, `#scheduledRunsAndBatchesAreAttributed`]
+- 검증 레벨: Forked E2E, Unit
+- 범위: 경고는 에이전트가 도는 JVM의 stderr에 남는다. 블랙박스 구성에서 테스트 JVM 쪽에는 신호가 없다.
+
+#### BSA-REQ-050 — Gradle 플러그인의 에이전트 옵션 전달
+
+- 유형: Functional
+- 우선순위: Must
+- 설명: `pjacoco { agentOptions.put("이름", "값") }`으로 준 옵션이 플러그인이 만드는 에이전트 인자에 `,이름=값`으로
+  붙는다. `attachTo` 태스크에 주입되는 인자와 `pjacoco.agentJvmArg`가 같은 값을 쓴다. 붙는 순서는 이름 순이라
+  같은 설정은 같은 인자를 만든다. `agentOptions`가 비어 있으면 인자는 이전과 같다.
+- 수용기준:
+  - 050-1: Given `agentOptions`에 `commitSha=abc123`을 준 소비자 빌드와 실제 에이전트, When `attachTo` 태스크가 돌면,
+    Then 그 JVM의 에이전트가 쓴 `manifest.json`의 `commitSha`가 `abc123`이다.
+    [`PjacocoAgentOptionsFunctionalTest#agentOptionsReachTheAgentOfAnAttachedTask`]
+  - 050-2: Given 옵션 둘을 이름 역순으로 넣은 설정, When 인자를 만들면, Then 기존 옵션 뒤에 이름 순으로 붙는다. 옵션이
+    없으면 인자가 이전과 글자까지 같다.
+    [`PjacocoArgsTest#agentOptionsAreAppendedInNameOrder`, `#withoutAgentOptionsTheArgumentIsUnchanged`]
+  - 050-3: Given `agentOptions`를 준 프로젝트, When `pjacoco.agentJvmArg`를 읽으면, Then 그 옵션이 들어 있다.
+    [`PjacocoPluginTest#agentJvmArgCarriesAgentOptions`]
+  - 050-4: Given 한 번 돈 소비자 빌드, When `agentOptions`의 값만 바꿔 다시 돌리면, Then `attachTo` 태스크가
+    `UP-TO-DATE`가 아니라 다시 돈다. [`PjacocoAgentOptionsFunctionalTest#changingAnAgentOptionReRunsTheTask`]
+- 검증 레벨: 기능 테스트(Gradle TestKit으로 실제 소비자 빌드와 실제 에이전트를 돌린다), Unit
+
+#### BSA-REQ-051 — Maven 플러그인의 에이전트 옵션 전달
+
+- 유형: Functional
+- 우선순위: Must
+- 설명: `<configuration><agentOptions><이름>값</이름></agentOptions></configuration>`으로 준 옵션이
+  `prepare-agent`가 만드는 `pjacoco.argLine`의 에이전트 인자에 `,이름=값`으로, 이름 순으로 붙는다. 비어 있으면
+  인자는 이전과 같다.
+- 수용기준:
+  - 051-1: Given 옵션 둘, When 옵션 문자열을 만들면, Then 기존 옵션 뒤에 이름 순으로 붙고, 옵션이 없으면 이전과 같다.
+    [`PrepareAgentOptionsTest#agentOptionsAreAppendedInNameOrder`, `#withoutAgentOptionsTheStringIsUnchanged`]
+  - 051-2: Given `agentOptions`에 `commitSha`를 준 `samples/maven-sample`과 실제 에이전트, When `mvn test`가 돌면,
+    Then `target/pjacoco/manifest.json`의 `commitSha`가 그 값이다.
+    [CI `maven-sample` 작업의 확인 단계(JDK 11·17·21). 로컬 실행 결과는 "검증 기록"]
+- 검증 레벨: 샘플 E2E(CI 스크립트 확인), Unit
+
+#### BSA-REQ-052 — 받지 않는 옵션 이름과 값
+
+- 유형: Functional
+- 우선순위: Must
+- 설명: 두 플러그인은 `agentOptions`에서 다음을 받지 않고, 어느 옵션이 왜 안 되는지 말하며 빌드를 실패시킨다.
+  (1) 플러그인 설정이 직접 다루는 이름: `destfile`, `destdir`, `port`, `includes`, `excludes`, `aggregate`,
+  `aggregateFile`, `junit4Auto`. (2) 영문자로 시작하는 영숫자가 아닌 이름. (3) 비어 있거나 `,`·공백·제어 문자·
+  따옴표(`"`, `'`)가 든 값. 그 밖의 이름은 에이전트가 아는지 따지지 않고 넘긴다(모르는 이름은 에이전트가 경고한다).
+- 수용기준:
+  - 052-1: Given 위 (1)·(2)·(3)의 각 경우, When Gradle 플러그인이 인자를 만들면, Then 옵션 이름을 든 예외가 난다.
+    [`PjacocoArgsTest#aNameThePluginOwnsIsRejected`, `#aMalformedNameIsRejected`, `#aValueThatWouldBreakTheArgumentIsRejected`]
+  - 052-2: Given `agentOptions`에 `port`를 준 소비자 빌드, When `attachTo` 태스크를 돌리면, Then 빌드가 실패하고
+    출력에 `port`와 대신 쓸 설정이 나온다.
+    [`PjacocoAgentOptionsFunctionalTest#anOptionThePluginOwnsFailsTheBuild`]
+  - 052-3: Given 같은 경우, When Maven 플러그인이 옵션 문자열을 만들면, Then 옵션 이름을 든 예외가 난다.
+    [`PrepareAgentOptionsTest#aNameThePluginOwnsIsRejected`, `#aMalformedNameIsRejected`, `#aValueThatWouldBreakTheArgumentIsRejected`]
+  - 052-4: Given 에이전트가 모르는 이름, When 인자를 만들면, Then 그대로 붙는다.
+    [`PjacocoArgsTest#aNameTheAgentMayNotKnowIsPassedThrough`]
+- 검증 레벨: 기능 테스트, Unit
+
 ## 추적 매트릭스
 
 - 테스트는 `@DisplayName`의 `BSA-REQ-0XX:`로 찾는다. 한 테스트가 여러 요구사항을 검증하면
   `BSA-REQ-0AA/0BB:`로 적고, 아래 건수에는 각 요구사항에 한 번씩 센다.
 - 테스트 위치: `agent/src/test`(Unit), `agent/src/integrationTest`(Integration, 그리고 `@Tag("e2e")`가 붙은
-  Forked E2E), `agent/src/otelE2e`(OTel Forked E2E), `testkit-core/src/test`, `testkit-junit5/src/test`.
+  Forked E2E), `agent/src/otelE2e`(OTel Forked E2E), `testkit-core/src/test`, `testkit-junit5/src/test`,
+  `gradle-plugin/src/test`(BSA-REQ-050·052), `maven-plugin/src/test`(BSA-REQ-051·052).
+  플러그인 쪽은 `./gradlew :gradle-plugin:test`와 `mvn -f maven-plugin/pom.xml test`로 돌린다.
 - 다시 돌리는 명령:
   `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:otelWeaveE2e :testkit-core:test :testkit-junit5:test`.
   `BatchAndScheduleForkedE2E`는 `:agent:e2eTest`에서, `ScheduledRunOtelE2E`는 `:agent:otelWeaveE2e`에서 돈다.
@@ -612,14 +696,18 @@
 | BSA-REQ-020 | 테스트 종료 시 병합 | `BatchAndScheduleForkedE2E` (1), `ScheduledRunOtelE2E` (1), `ScheduleWeaveIT` (1), `ScheduledAttributionTest` (6) | Forked E2E, Integration, Unit | 🟢 green |
 | BSA-REQ-021 | 귀속 대상 | `ScheduledAttributionTest` (6), `IdleFlushTakesNoScheduledRunsTest` (1), `ControlEndpointTest` (1), `CoverageControlTest` (1), `AgentOptionsScheduleTest` (1), `PjacocoExtensionTest` (3), `PjacocoInProcessScheduledClaimTest` (3), `PjacocoWindowsTest` (2) | Unit | 🟢 green |
 | BSA-REQ-022 | 사이드카 기록 | `ScheduledAttributionTest` (1), `ExecWriterAttributionFieldsTest` (2), `MetricsTest` (1) | Unit | 🟢 green |
+| BSA-REQ-023 | 캡처가 꺼진 에이전트에서 표시하면 경고 | `BatchAndScheduleForkedE2E` (2), `ScheduledClaimWithoutCaptureTest` (3) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (4), `ScheduledWindowMergerTest` (12) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-031 | 병합 CLI의 경로 안전 | `ScheduledWindowMergerTest` (2) | Unit | 🟢 green |
 | BSA-REQ-032 | 테스트킷의 테스트 구간 기록 | `BatchAndScheduleForkedE2E` (1), `PjacocoWindowsTest` (5) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-040 | 기본 설정에서 기존 동작 유지 | `BatchAndScheduleForkedE2E` (1), `ScheduledAttributionTest` (1), 전체 회귀 | Forked E2E, 회귀, Unit | 🟢 green |
 | BSA-REQ-041 | 애플리케이션으로 예외를 던지지 않음 | `ScheduleWeaveFailuresTest` (4), `ScheduleAdviceNamesTest` (3), `MessagingBatchAdviceTest` (1), `ScheduledRunRecorderTest` (1) | Unit | 🟢 green |
 | BSA-REQ-042 | 구버전 에이전트와의 호환 | `InProcessBridgeTest` (4) | Unit | 🟢 green |
+| BSA-REQ-050 | Gradle 플러그인의 에이전트 옵션 전달 | `PjacocoAgentOptionsFunctionalTest` (2), `PjacocoArgsTest` (2), `PjacocoPluginTest` (1) | 기능 테스트, Unit | 🟢 green |
+| BSA-REQ-051 | Maven 플러그인의 에이전트 옵션 전달 | `PrepareAgentOptionsTest` (2), CI `maven-sample` 확인 단계 | 샘플 E2E, Unit | 🟢 green |
+| BSA-REQ-052 | 받지 않는 옵션 이름과 값 | `PjacocoAgentOptionsFunctionalTest` (1), `PjacocoArgsTest` (4), `PrepareAgentOptionsTest` (3) | 기능 테스트, Unit | 🟢 green |
 
-Coverage: 24/24 green (100%) — 대상: Must 24건. Should/Could/Won't 없음, 연기한 항목 없음.
+Coverage: 28/28 green (100%) — 대상: Must 28건. Should/Could/Won't 없음, 연기한 항목 없음.
 수용기준 단위로는 위 목록의 모든 기준에 테스트가 적혀 있고, 테스트로 고정하지 않은 부분은 각 요구사항의 "테스트로
 고정하지 않은 것"에 이유와 함께 적었다.
 
@@ -640,6 +728,44 @@ Coverage: 24/24 green (100%) — 대상: Must 24건. Should/Could/Won't 없음, 
   `BatchAndScheduleForkedE2E` 3건을 돌렸다(자식 JVM도 JDK 8).
 - 테스트 수와 이 브랜치에서 돌리지 못한 것은 PR 본문에 적는다.
 
+### 독푸딩 (2026-12-23)
+
+README만 읽은 사용자의 입장에서 기능을 써 본 기록이다. 설계 문서·소스·저장소 테스트를 보지 않는 별도 에이전트가
+앱을 새로 만들어 돌렸고, 그 산출물(사이드카, `_scheduled/` 색인, `jacococli execinfo`)을 다시 열어 확인했다.
+환경은 JDK 17(Corretto 17.0.18), Spring Boot 3.3.5, spring-kafka 3.2.4, 이 브랜치에서 빌드한 에이전트·테스트킷·
+Gradle 플러그인이다. 자동 테스트가 아니므로 추적 매트릭스의 상태에는 넣지 않는다.
+
+| 해 본 것 | 결과 |
+|---|---|
+| 별도 프로세스 Boot 앱의 `@Scheduled(fixedDelay = 300)` 잡, curl로 `start?scheduled=true`/`stop` | 표시한 테스트의 exec에 잡 클래스가 들어오고 사이드카에 `scheduledRuns`·`scheduledShapes`가 생긴다. 표시하지 않은 테스트에는 없다. `scheduleAttribution=all`에서는 표시하지 않은 테스트도 받는다 |
+| Gradle 플러그인 + `@CoversScheduled`, 테스트 JVM 안의 `@SpringBootTest` | 플러그인 설정으로는 `scheduleCapture`를 켤 수 없었다. 태스크를 `attachTo`에서 빼고 `pjacoco.agentJvmArg` 뒤에 옵션을 붙여 직접 연결하니 동작했다 |
+| Gradle 플러그인 + `PjacocoExtension` + `@CoversScheduled`, 서버는 별도 프로세스 | 테스트 태스크를 `attachTo`에 둔 채로는 최종 exec에 테스트 클래스만 남았다(테스트 JVM의 에이전트가 같은 이름의 파일을 썼다). 테스트 태스크에 `pjacoco.controlUrlArg`만 주면 정상이다 |
+| Spring Kafka `@KafkaListener` 배치 리스너(`List<ConsumerRecord>`), 내장 브로커(EmbeddedKafka), 헤더 `x-test-id` | 두 테스트가 섞인 배치는 둘 다 받고 `sharedBatches`가 1씩 오른다. 같은 테스트만 든 배치는 그 테스트만 받는다. 끝난 테스트·`start`되지 않은 테스트·헤더 없는 레코드가 섞인 배치는 진행 중인 테스트가 전부 받는다 |
+| trace 모드(Micrometer + Brave) 앱 + `TraceMergeMain --test-windows` | 손으로 쓴 구간 파일로 병합하니 리포트의 testId exec에 잡 클래스가 들어왔다 |
+
+이 기록에서 고친 것은 README(한·영)다: 메시지 리스너 절 신설, 버전 표시, 플러그인으로 연결할 때의 옵션 전달 방법,
+별도 서버 구성 안내 정정, 색인·사이드카 숫자의 단위, 구간 파일 설명, 클래스 전체 이름.
+
+독푸딩에서 나온 문제 가운데 둘은 요구사항으로 올려 고쳤다.
+
+- Gradle·Maven 플러그인 설정에 에이전트 옵션을 넘길 통로가 없었다. → BSA-REQ-050·051·052(`agentOptions`).
+- `scheduleCapture`가 꺼진 에이전트에서 `@CoversScheduled`나 `scheduled=true`를 써도 경고가 없었다. → BSA-REQ-023.
+
+고친 뒤 같은 독푸딩 프로젝트를 `pjacoco { attachTo.set(listOf("test")); agentOptions.put("scheduleCapture", "true") }`로
+바꿔 다시 돌렸다. 표시한 테스트의 사이드카에 `scheduledRuns` 2·`scheduledShapes` 2가 생기고 표시하지 않은 테스트에는
+없었다. `agentOptions`를 비우고 돌리면 테스트 JVM의 stderr에 경고가 한 줄 남았다. `samples/maven-sample`은 격리한 로컬
+저장소에 플러그인을 설치해 돌렸고 `manifest.json`에 `commitSha`가 `maven-sample`로 남았다.
+
+코드를 고치지 않고 남긴 것은 다음과 같다(설계 13.6).
+
+- 사이드카의 `scheduledRuns`(겹친 구간 수)와 종료 요약의 `scheduledRuns`(실행 횟수)는 이름이 같고 단위가 다르다.
+- `start?…&scheduled=yes`처럼 `true`가 아닌 값은 오류 없이 무시된다.
+- 병합 CLI가 쓴 exec의 세션 시각이 1970-01-01이다.
+
+해 보지 않은 것: Quartz, 모양 1,024개 초과, `scheduledRunsTruncated`, `--schedule-slack-ms`, JUnit 4,
+`CoverageControl.claimScheduled`, AMQP·JMS 배치, Kafka `ConsumerRecords` 시그니처, 별도 프로세스 Kafka 브로커,
+OpenTelemetry javaagent, Maven 플러그인 경로. 시나리오마다 1~2회만 돌렸다.
+
 ## 요구사항으로 올리지 않은 것
 
 **범위 밖(비목표와 한계).** 전체 목록은 설계 2장과 7장에 있다. 요약하면 다음은 이 사이클에서 하지 않는다.
@@ -650,9 +776,10 @@ Coverage: 24/24 green (100%) — 대상: Must 24건. Should/Could/Won't 없음, 
 - Quartz가 `execute` 전에 하는 잡 객체 생성과 속성 주입.
 - 테스트 구간이 끝난 뒤에 도는 실행. 여러 테스트의 데이터를 한 번에 처리하는 잡은 구간이 겹친 표시한 테스트
   모두에 붙는다.
-- Gradle·Maven 플러그인의 새 옵션 3개(두 플러그인은 `testKeyHeader` 같은 고급 옵션도 다루지 않는다). 에이전트
-  옵션 문자열로 준다.
-- 확인하지 않은 조합: Spring Framework 6.2, Quartz + Spring 6.1, 실제 브로커를 거친 배치 리스너.
+- Gradle·Maven 플러그인에 새 옵션 3개의 전용 설정을 두는 일. 옵션은 이름과 값을 넘기는 `agentOptions`로
+  준다(BSA-REQ-050·051).
+- 확인하지 않은 조합: Spring Framework 6.2, Quartz + Spring 6.1, 별도 프로세스 브로커를 거친 배치 리스너
+  (내장 브로커로는 독푸딩에서 확인했다. 위 "검증 기록" 참고).
 
 **요구사항으로 올리지 않은 설계 동작.** 설계에 있고 구현돼 있지만 따로 요구사항으로 두지 않았다.
 

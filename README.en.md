@@ -147,9 +147,19 @@ class OwnerBlackBoxIT {
 }
 ```
 
-> For a separately-launched server, point `attachTo` at the test task (testkit side gets the
-> control-url) and wire the exposed `pjacoco.agentJvmArg` property onto the server launch. For JUnit 4
-> use `@Rule PjacocoRule` from `dev.testseam.pjacoco:pjacoco-testkit-junit4`.
+> The example above is for a server that starts inside the test JVM. **If the server is a separate
+> process, attach the agent to the server only.** Add the value of `pjacoco.agentJvmArg` to the server's
+> launch command, leave the test task out of `attachTo`, and pass it the control address only.
+>
+> ```kotlin
+> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }   // -Dpjacoco.control-url=…
+> ```
+>
+> With the test task in `attachTo` as well, the test JVM also gets an agent on the same port and the same
+> output directory. The test JVM can then write a `<testId>.exec` of the same name that replaces the one
+> the server wrote.
+>
+> For JUnit 4 use `@Rule PjacocoRule` from `dev.testseam.pjacoco:pjacoco-testkit-junit4`.
 
 **Maven** (`pom.xml`): `prepare-agent` sets `pjacoco.argLine`, which surefire references.
 
@@ -246,14 +256,49 @@ and Sonar read it as-is.
   `java -jar jacococli.jar merge shard1/aggregate.exec shard2/aggregate.exec --destfile all.exec`.
 - The aggregate is written from the normal shutdown hook. A hard kill (`kill -9`, etc.) skips it.
 
-## Header conventions (Micrometer/Brave B3 support)
+## Tracer trace-context consumption (async per-test coverage)
 
-When a tracer (OpenTelemetry or Brave/Spring Cloud Sleuth) is attached to the SUT and the agent option
-`traceKeyAutoCreate=true` is set, pjacoco keys per-test coverage off the tracer's current traceId instead
-of a baggage header, so that coverage from `@Async` methods and other tracer-propagated threads attributes
-back to the request that started them. Outside of that tracer-keyed path — i.e. on the ordinary baggage
-**fallback** — the agent recognizes three inbound header conventions, checked in order (first valid value
-wins):
+On a service with a tracer attached (the OpenTelemetry javaagent or Brave/Spring Cloud Sleuth), pjacoco hooks the tracer's scope lifecycle and uses **the valid traceId of the current thread as the coverage key**. Coverage from every thread the tracer propagates trace context to (`@Async`, executors, `@TransactionalEventListener`, …), not only the request thread, is attributed to the same key store — this **closes the in-process async attribution gap** that the existing baggage path did not cover.
+
+**Scope (C1 — single service):** covers the request thread plus async hand-offs within the same JVM. Distributed attribution across services (merging the coverage of another JVM reached over Kafka/HTTP under the same testId) is covered in [Distributed merge across services (C3)](#distributed-merge-across-services-c3) below.
+
+**coverage key = raw traceId.** The key is the tracer's traceId string; its mapping to a `testId` display name is registered through [traceId → testId mapping registration (C2)](#traceid--testid-mapping-registration-c2) below. When there is no tracer, or the current thread has no valid trace context, the agent falls back to the existing baggage `test.id` / JUnit automatic path, and behavior is the same as before. **No hard runtime dependency on a tracer** — in an environment without a tracer library the agent still loads normally and runs on the existing path.
+
+### trace-store lifecycle (long-running services)
+
+An always-on service cannot have its JVM shut down, so with `traceKeyAutoCreate=true` an **idle reaper** is enabled automatically. The reaper runs in the background every `traceReaperIntervalMillis` (default 10s): it flushes a traceId store that has had no update for `traceIdleFlushMillis` (default 30s) to `<traceId>.exec` and then evicts it from memory — the coverage becomes collectable without stopping the JVM. For late async writes that arrive right after a flush, the store is kept for `traceLateWriteGraceMillis` (default 10s) and flushed again. If coverage comes in again under the same key after the eviction (long async chains, retries), the new store **continues** the earlier key and OR-merges its probes into the existing `<traceId>.exec` (it does not overwrite; the sidecar `generation` is 1 or higher). The record of earlier generations is kept inside the JVM for the most recent 100,000 keys. A test started again through the control plane's `start` (a retry) is, as before, treated as a new run and overwrites. When the number of stores approaches `maxstores` (agent option, default 1000), idle stores are evicted before in-flight (recently active) stores (the `inFlightGuardMillis` option adjusts the strength of that protection), and an unavoidable in-flight eviction can be observed through the `evictedInFlightTraces` metrics counter.
+
+### How to enable
+
+Add the agent option `traceKeyAutoCreate=true`. When this option is off (the default), the tracer consumption path is not installed and behavior is unchanged.
+
+**Brave / Spring Cloud Sleuth (single service):**
+
+Brave is already on the application classpath, so attaching pjacoco alone is enough; no separate javaagent is needed.
+
+```bash
+java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.example.*,traceKeyAutoCreate=true \
+     -jar your-sleuth-app.jar
+```
+
+**OpenTelemetry javaagent (single service):**
+
+For OTel, the OTel javaagent must be listed as a `-javaagent` **before pjacoco**. The OTel javaagent has to install its `ContextStorage` weave before pjacoco loads for the scope hook to attach correctly.
+
+```bash
+java -javaagent:opentelemetry-javaagent.jar \
+     -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.example.*,traceKeyAutoCreate=true \
+     -jar your-otel-app.jar
+```
+
+> Without `traceKeyAutoCreate=true`, both the automatic creation of traceId stores and the installation of the scope weave are disabled. On the OTel path, listing the OTel javaagent after pjacoco may keep the scope weave from working properly, so the order must be kept.
+>
+> The **file name** of the OTel javaagent jar **can be changed freely** (e.g. mounted in a container as `-javaagent:/opt/otel/otel.jar`). pjacoco identifies the javaagent by the presence of the OTel shaded context-storage class inside the jar, not by the file name.
+
+### Header conventions (Micrometer/Brave B3 support)
+
+When the tracer path above is off (the baggage fallback), the agent looks up three inbound headers in
+order, and the first valid value wins:
 
 | Convention | Inbound header | Value format | Typical stack |
 |---|---|---|---|
@@ -282,10 +327,11 @@ management:
       remote-fields: test.id
 ```
 
-**Priority / conflict rule.** When the tracer-keyed path above is active, none of these headers become
-the store key — the key is always the traceId; the header fallback only applies when no tracer context is
-active. Within the fallback, `baggage` (W3C) > `test.id` > `baggage-test.id` — the first header with a
-valid value wins.
+**Priority / conflict rule.** When the tracer path is active (the current thread has a valid trace
+context), none of the headers above becomes the store key — the key is always the traceId, and the header
+fallback applies only when there is no tracer context. Within the fallback, even when one request carries
+several of the headers, the first valid value is taken in the order `baggage` (W3C) > `test.id` >
+`baggage-test.id`.
 
 **Precondition for async attribution.** For work handed off to `@Async` methods or an executor to be
 attributed to the same tracer-keyed store, the executor needs a context-propagating `TaskDecorator`
@@ -298,7 +344,92 @@ executor.setTaskDecorator(new org.springframework.core.task.support.ContextPropa
 Without it, trace context does not propagate to the async thread, so that work's coverage is not
 attributed to the same store.
 
+### traceId → testId mapping registration (C2)
+
+To map a traceId to a human-readable `FQCN#method` testId, use the control endpoint.
+
+```bash
+# map a traceId to a testId (called by the runner/harness right after the test starts)
+POST /__coverage__/trace/map?traceId=<32hex>&testId=<FQCN%23method>
+```
+
+- Once a mapping is registered, that coverage is written at report time as an `.exec` named `FQCN#method`.
+- An **unregistered traceId** uses the raw traceId string as the testId as-is (the raw traceId shows up in the report — an intended fallback).
+- Several traceIds can be registered for one testId (N:1 — retries, multiple outbound calls). When the runner runs `TraceCoverageMerger` offline, all traceId `.exec` files of the same testId are OR-merged into a single `<testId>.exec`.
+- At JVM shutdown the current mappings are dumped to `<destfile>/trace-map.properties`.
+- When the `maxTraceMappings` (default 100000) LRU cap is exceeded, old entries are evicted automatically.
+
+> **Behavior change (C2):** the `PjacocoExtension` (JUnit 5) and `PjacocoRule` (JUnit 4) black-box adapters now produce the testId as `FQCN#method` (fully qualified class name#method name) — this can differ from the earlier SimpleClassName form, so check any script that relies on existing `.exec` file name patterns.
+
+### Distributed merge across services (C3)
+
+To collect one test's coverage across several services, have each service write its per-traceId `.exec` files into its own subdirectory of a **shared volume** (agent options `destfile=/shared/<service>` + `traceKeyAutoCreate=true`); always-on services are flushed by the idle reaper without stopping the JVM (see "trace-store lifecycle" above). After the tests finish, the runner writes the central `trace-map.properties` (`traceId=FQCN#method`) once and **collects and merges with a drain wait** using the following CLI:
+
+```bash
+java -cp <pjacoco-agent.jar> io.pjacoco.agent.output.TraceMergeMain \
+  --shared /shared --map trace-map.properties --report ./report --drain-wait-ms 15000
+```
+
+- `--shared <dir>`: discovers the subdirectories (`/shared/<service>/`) as services, waits `--drain-wait-ms` (default 15000ms) for asynchronous downstream (Tram/CDC/Kafka) flushes, then collects. Explicit input is `--service-dir <name>=<dir>` (repeatable; immediate, without the drain wait).
+- Result: `report/<service>/<testId>.exec` — coverage merged **per service and per testId** (separate service directories avoid JaCoCo classId collisions). An unregistered traceId falls back to the raw traceId as its testId.
+- In a distributed run, set each service's reaper idle threshold shorter than the drain wait (e.g. `traceIdleFlushMillis=5000`) so that the `.exec` files are ready at collection time.
+- **E2E demonstration (both tracer vectors, live on 2026-06-20):**
+  - **Brave** — [`agent/e2e/legacy-tram-distributed-coverage.sh`](agent/e2e/legacy-tram-distributed-coverage.sh): legacy-tram, 3 services (order-web→reservation→Kafka/CDC→ledger). The coverage of the downstream ledger (Kafka/CDC async) is attributed to the same testId (classCount 6/6/2).
+  - **OpenTelemetry** — [`agent/e2e/tainted-spring-distributed-coverage.sh`](agent/e2e/tainted-spring-distributed-coverage.sh): tainted-spring (diary→Kafka `diary.created`→mindgraph `DiaryCreatedConsumer`, a separate JVM). OTel javaagent 2.11.0 + pjacoco both attached, W3C `traceparent` propagation. The coverage of the downstream mindgraph (Kafka consumer) is attributed to the same testId (842B/1072B).
+  - Both scripts also run as the JUnit `{LegacyTram,TaintedSpring}DistributedE2E` tests behind an `assumeTrue` gate (Docker + environment paths), and are skipped when the environment is absent.
+
+## Per-test attribution of message listeners (including batches)
+
+Code run by a message consumer is not attributed through the `baggage` header the way an HTTP request is.
+Name a header with the agent option `testKeyHeader`, and the agent reads that header of each message as the
+testId and records the listener call into that test. The supported listener kinds are listed in the
+`testKeyHeader` row of [Agent options](#agent-options).
+
+```bash
+java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.example.*,testKeyHeader=x-test-id \
+     -jar your-app.jar
+```
+
+The sender puts the testId into a header of that name. It must be the id the test was started with (with
+the testkit: `io.pjacoco.testkit.Pjacoco.currentTestId()`).
+
+```java
+ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, value);
+record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // a Kafka header value is UTF-8 bytes
+```
+
+For JMS the name is read as a string property, for AMQP as a message header. When a build plugin attaches
+the agent, pass the option through `agentOptions` (Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`,
+Maven `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
+
+A **batch listener** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; from the release
+after v3.0.0) handles several records in one call, so the header values in the batch decide.
+
+| Header values in the batch | Attribution |
+|---|---|
+| all name the same test | that test; what records without the header do goes to it too |
+| two or more tests | the whole call goes to every one of them that is running (started and not yet stopped). `sharedBatches` in the sidecar of each goes up by 1. A test that has ended or was never started gets nothing |
+| no record has the header | nothing changes |
+| none of the named tests is running | no test |
+| any value that looks like a path (`/`, `\`, `..`, …) | no test, for the whole call |
+
+- If a sidecar has `sharedBatches`, that test's `.exec` also holds what the other tests' records in the same
+  batch did. It goes up for a mixed batch even when only one test took it.
+- The number of mixed batches is `mixedBatches` in the `[pjacoco] summary:` log line at JVM shutdown.
+- With `autoRegister=true` a value that was never started becomes a test and takes its share.
+- To split exactly per test, keep each batch to the records of one test (for example a topic or a partition
+  key per test).
+- Checked with a Spring Kafka 3.2 `@KafkaListener` batch listener (`List<ConsumerRecord>`) on an embedded
+  broker (EmbeddedKafka): the first two rows of the table, and batches mixed with an ended test, a test that
+  was never started, and a record without the header.
+
 ## Per-test attribution of scheduled executions
+
+> **Version.** This section is not in v3.0.0: a v3.0.0 agent ignores `scheduleCapture` with an
+> `unknown option` warning. It ships in the release after v3.0.0; until then you need an agent and testkit
+> built from source. When installing them into your local repository, give another version name, e.g.
+> `./scripts/install-local.sh 3.0.1-SNAPSHOT`. Without one they install as 3.0.0 and cannot be told apart
+> from the 3.0.0 on Maven Central.
 
 An execution the scheduler starts by the clock (Spring `@Scheduled`, a Quartz `Job`) has neither a header
 nor a parent trace to carry a test id, so by default its code reaches no test's `.exec`.
@@ -314,7 +445,7 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
 scheduled work take it. An unmarked test behaves exactly as before.
 
 ```java
-@CoversScheduled                       // testkit-junit5; on a class it covers every test of the class (@Nested and subclasses too)
+@CoversScheduled                       // io.pjacoco.testkit.junit5.CoversScheduled; on a class it covers every test of the class (@Nested and subclasses too)
 @Test
 void expiredOrdersAreCancelledByTheNightlyJob() {
     createExpiredOrder();
@@ -323,28 +454,64 @@ void expiredOrdersAreCancelledByTheNightlyJob() {
 ```
 
 Without the testkit, mark the test with `POST /__coverage__/test/start?testId=…&scheduled=true` (black box)
-or `CoverageControl.claimScheduled(testId)` (in-process, after `activate`). JUnit 4 has no marker
-annotation: call `Pjacoco.start(testId, shardId, true)` of the testkit core yourself, or use
+or `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` (in-process, after `activate`). Only the
+value `true` is recognized for `scheduled`. JUnit 4 has no marker annotation: call
+`io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)` of the testkit core yourself, or use
 `scheduleAttribution=all`.
+
+Without `scheduleCapture=true` on the agent the marks above do nothing. The agent then logs a
+`[pjacoco][WARN] … scheduleCapture=true …` warning once, in the JVM it runs in (the server's log when the
+server is a separate process). If the sidecar of a marked test has no `scheduledRuns`, look for that warning
+first.
+
+**When a build plugin attaches the agent.** Agent options the plugin settings have no entry of their own for
+(`scheduleCapture`, `scheduleAttribution`, `testKeyHeader`, …) go into `agentOptions` by name. The rules are
+under [Agent options](#agent-options).
+
+```kotlin
+pjacoco {
+    includes.set(listOf("com.example.*"))
+    attachTo.set(listOf("test"))
+    agentOptions.put("scheduleCapture", "true")
+}
+```
+
+```xml
+<plugin>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId>
+  <configuration>
+    <agentOptions>
+      <scheduleCapture>true</scheduleCapture>
+    </agentOptions>
+  </configuration>
+</plugin>
+```
 
 **What is written.** A scheduled job repeats the same work, so one exec is written per **coverage shape**,
 not per execution (for example an idle tick and a tick that did work). An index records when each shape ran.
 
 ```
 coverage/_scheduled/
-  com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <job>-<shape>.exec
-  runs-<pid>-<nonce>-000000.tsv                                   # start<TAB>end<TAB>exec name
+  com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <job name>-<hash of the name>-<hash of the shape>.exec
+  runs-<pid>-<nonce>-000000.tsv                                   # start<TAB>end<TAB>exec name (times in epoch milliseconds)
   overflow-<pid>-<nonce>.exec                                     # only past 1,024 shapes in a JVM
 ```
 
+One line of the index is an **interval**, not one execution. Executions of the same shape that follow each
+other within `scheduleCoalesceGapMillis` are joined into one interval, and as the interval grows, lines
+with the same start and a later end are appended.
+
 Past 1,024 shapes in a JVM a new shape is not written on its own but merged into the single
 `overflow-…exec`. A test that takes a later execution can then get wider coverage than the execution really
-had, and `scheduledShapeOverflow` in the summary goes up.
+had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM shutdown goes up.
 
 **When it is merged.**
 
 - **Control plane / in-process** (the agent sees the test's start and end): the agent merges when the test
-  stops. Check `scheduledRuns` / `scheduledShapes` in the sidecar.
+  stops. Check `scheduledRuns` (index intervals that overlap the test's window) and `scheduledShapes` (their
+  shapes) in the sidecar. `scheduledRuns` in the shutdown summary line has a different unit, the number of
+  executions; `scheduledRunsMerged` there is the sum of the intervals merged into tests. A test with no
+  overlapping execution and no coverage of its own gets no `.exec` and no sidecar.
 - **Tracer mode / several services** (the agent does not see test boundaries): the testkit writes each
   test's window (`-Dpjacoco.test-windows=<dir>`) and the merge CLI merges at report time.
 
@@ -354,6 +521,10 @@ had, and `scheduledShapeOverflow` in the summary goes up.
        --test-windows /shared/windows          # start<TAB>end<TAB>testId per line
        # --schedule-slack-ms 200               # widen the windows if runner and service clocks differ
   ```
+
+  `pjacoco.test-windows` is a system property of the test JVM. The testkit records only the tests marked as
+  taking scheduled work, in `windows-<pid>-<nonce>.tsv` in that directory (times in epoch milliseconds). The
+  merge CLI merges every window in the files, so `scheduleAttribution` does not apply to the report-time merge.
 
 **Limits to know.**
 
@@ -437,6 +608,25 @@ can reach it can start/stop/flush collection (be especially careful on shared CI
 
 ### Agent options
 
+**Passing options from a build plugin (from the release after v3.0.0).** An option of the table below that the
+plugin settings have no entry of their own for goes into `agentOptions` by name and value. It is appended as
+`,name=value` to the agent of every `attachTo` task and to `pjacoco.agentJvmArg` (for a separate server).
+
+```kotlin
+pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                               // Gradle
+```
+
+```xml
+<configuration><agentOptions><traceKeyAutoCreate>true</traceKeyAutoCreate></agentOptions></configuration>   <!-- Maven -->
+```
+
+- Options the plugin sets itself (`destfile`/`destdir`, `port`, `includes`, `excludes`, `aggregate`,
+  `aggregateFile`, `junit4Auto`) cannot go into `agentOptions`; use their own settings. The build fails
+  otherwise.
+- The build also fails for a value that is empty or contains a comma, whitespace or a quote.
+- A name the agent does not know is not stopped by the plugin; the agent ignores it with an `unknown option`
+  warning.
+
 | option | meaning | default |
 |---|---|---|
 | `destdir` / `destfile` | output **directory** (many per-test files). Since the value is a directory, not a single file, `destdir` is the clearer alias (`destdir` wins if both are set; avoids confusion with vanilla jacoco's single-file `destfile`). | `coverage` |
@@ -448,9 +638,16 @@ can reach it can start/stop/flush collection (be especially careful on shared CI
 | `aggregate` | write the whole-run aggregate `.exec` at shutdown | `true` |
 | `aggregateFile` | aggregate file name or absolute path. A **`%p` (JVM PID) placeholder** in the name (`aggregate-%p.exec`) namespaces the dump per JVM, so a multi-module reactor where each module forks its own test JVM into the same directory won't overwrite each other (merge afterwards with `jacococli merge`). | `aggregate.exec` |
 | `junit4Auto` | let the agent handle JUnit 4 in-process tests automatically | `true` |
+| `traceKeyAutoCreate` | consume the tracer's (OTel/Brave) trace context as the coverage key; auto-create a store keyed by an unregistered traceId + install the Brave/OTel scope weave (async per-test attribution) | `false` |
+| `maxTraceMappings` | LRU cap of the `POST /__coverage__/trace/map` mapping store. Prevents OOM in long-running services. | `100000` |
+| `traceReaperIntervalMillis` | idle reaper run interval (ms). With `traceKeyAutoCreate=true`, a background thread flushes and evicts idle stores at this interval. | `10000` |
+| `traceIdleFlushMillis` | time without updates (ms) after which a traceId store is considered idle. When there is no update for this long, the reaper flushes and evicts it. | `30000` |
+| `traceLateWriteGraceMillis` | grace period (ms) for which a store is kept after a flush. If a late write arrives within this time right after the flush, the store is flushed again to prevent loss. | `10000` |
+| `inFlightGuardMillis` | on eviction, a store updated within the last `inFlightGuardMillis` is considered in-flight and protected. An unavoidable in-flight eviction is observed through the `evictedInFlightTraces` counter. | value of `traceIdleFlushMillis` (default 30s) |
+| `incompleteAttributionThreshold` | mark `incompleteAttribution` in the sidecar **only when** the drop ratio (`droppedProbes/(dropped+recorded)`) **exceeds** this value. Suppresses mis-marking from small background-thread noise mixed into a single active test (e.g. `0.05`). The default `0.0` = mark whenever there is a drop (current behavior). `droppedProbes`/`recordedProbes` are always exposed regardless of the threshold. | `0.0` |
 | `excludeGenerated` | exclude Spring CGLIB (`$$SpringCGLIB$$`, `$$EnhancerBySpringCGLIB$$`, `$$FastClassBySpringCGLIB$$`, `$$EnhancerByCGLIB$$`) and Hibernate (`$HibernateProxy$`) generated proxies from instrumentation. **Merged** with your `excludes` (`excludes=a*` → `a*:<generated patterns>`); the original classes are still instrumented. Removes class ids no report can match. `false` restores the old behaviour. | `true` |
 | `unattributedExec` | keep probes that reached no test in diagnostic execs instead of only counting them: `_startup` (before any test store existed), `_unattributed` (between tests, 0 active), `_ambiguous` (2+ active), `_single-active` (1 active but no thread context — still counted in that test's `droppedProbes`). Written at shutdown as `_diagnostics/<name>-<pid>-<nonce>.exec`, so they never overwrite a test exec of the same name and several JVMs can share one directory (the random per-JVM nonce keeps containers that all run as pid 1 apart). Together with the per-test execs they add up to the whole-run aggregate. | `false` |
-| `testKeyHeader` | use this header's value as the testId (wins over the trace id). Read from HTTP request headers and from message consumers — JMS `MessageListener` (javax/jakarta), Spring JMS `SessionAwareMessageListener`, Spring Kafka record and batch listeners, Spring AMQP `MessageListener`/`ChannelAwareMessageListener` and their batch variants (Kafka header / JMS property / AMQP header). The context is pinned for the listener call (a tracer scope can't replace it) and restored afterwards. Keys follow the normal registry contract (strict: only `start`ed testIds; `autoRegister=true` creates them). When the header is present but refused (unregistered, or containing `/`, `\`, `..`, control characters, or longer than 200 UTF-8 bytes) the request/message does not fall through to the trace id: it is credited to no test. Path-like keys are refused even with `autoRegister` and counted in the `unsafeTestKeys` metric. **Batch listeners** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`) are decided from the headers of their records: if they all name one test the call goes to that test; if they name several, it is shared by every registered test in the batch and the sidecar says so in `sharedBatches` (the records of a test that has already ended ride along). If any key looks like a path, the whole call is credited to no test. | — (off) |
+| `testKeyHeader` | use this header's value as the testId (wins over the trace id). Read from HTTP request headers and from message consumers — JMS `MessageListener` (javax/jakarta), Spring JMS `SessionAwareMessageListener`, Spring Kafka record and batch listeners, Spring AMQP `MessageListener`/`ChannelAwareMessageListener` and their batch variants (Kafka header / JMS property / AMQP header). The context is pinned for the listener call (a tracer scope can't replace it) and restored afterwards. Keys follow the normal registry contract (strict: only `start`ed testIds; `autoRegister=true` creates them). When the header is present but refused (unregistered, or containing `/`, `\`, `..`, control characters, or longer than 200 UTF-8 bytes) the request/message does not fall through to the trace id: it is credited to no test. Path-like keys are refused even with `autoRegister` and counted in the `unsafeTestKeys` metric. **Batch listeners** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`) are decided from the headers of their records: if they all name one test the call goes to that test; if they name several, it is shared by every registered test in the batch and the sidecar says so in `sharedBatches` (what the records of an already ended test and records without the header do goes to the tests still running). See [Per-test attribution of message listeners](#per-test-attribution-of-message-listeners-including-batches). If any key looks like a path, the whole call is credited to no test. | — (off) |
 | `scheduleCapture` | record each scheduled execution (Spring `@Scheduled`, Quartz `Job`) in its own store, keep it under `_scheduled/`, and merge the executions that overlap a test's time window into that test. See [Per-test attribution of scheduled executions](#per-test-attribution-of-scheduled-executions). | `false` |
 | `scheduleAttribution` | `optin`: only tests that say so (`@CoversScheduled`, `start?scheduled=true`) take scheduled coverage. `all`: every explicitly stopped test takes it (nothing is missed, but the idle ticks of a frequent job land on every test). | `optin` |
 | `scheduleCoalesceGapMillis` | when a job repeats with the same coverage, executions within this gap (ms) of each other are one interval in the index. | `1000` |
@@ -464,7 +661,7 @@ coverage/
   T1.json        # sidecar: testId, result, classCount, retryCount, shardId, status, durationMs, incompleteAttribution/droppedProbes/attribution (on loss),
                  #   flushCount, generation, keySource (control/header/otel/brave/baggage…), firstProbeAtMillis, lastProbeAtMillis, …
                  #   when the same testId flushes again (generation>0) the exec is OR-merged with the file on disk and the sidecar's classCount/recordedProbes describe the merged exec
-                 #   sharedBatches (mixed batches shared with other tests), scheduledRuns/scheduledShapes/scheduledRunsTruncated (scheduled executions merged in)
+                 #   sharedBatches (batches with two or more header values this test took), scheduledRuns/scheduledShapes/scheduledRunsTruncated (scheduled executions merged in)
   _diagnostics/_startup-<pid>-<nonce>.exec … # only with unattributedExec=true: diagnostic execs for probes no test received
   _scheduled/<job>-<shape>.exec           # only with scheduleCapture=true: coverage of scheduled executions, one file per shape
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # when each shape ran: start<TAB>end<TAB>exec name
@@ -520,20 +717,22 @@ CI (`ci.yml`) runs the following on PRs and pushes to main.
 |---|---|
 | **unit** (`test`) | per-component in-process tests |
 | **in-process integration** (`integrationTest`) | `GoldenEquivalenceIT` (vanilla byte-equivalence), `ProbeRoutingIT` |
-| **e2e** (`e2eTest`) | real `-javaagent` + embedded Jetty + HTTP black-box spec acceptance (isolation, sidecar, manifest, strict mode, untagged, retry, concurrency) |
+| **e2e** (`e2eTest`) | real `-javaagent` + embedded Jetty + HTTP black-box spec acceptance (isolation, sidecar, manifest, strict mode, untagged, retry, concurrency). Batch-listener and scheduled-run attribution: `BatchAndScheduleForkedE2E` |
+| **OpenTelemetry e2e** (`otelWeaveE2e`) | a JVM with the real OpenTelemetry javaagent (2.11.0 by default, change with `-PotelAgentVersion=`) and pjacoco attached together: trace attribution and scheduled-run capture. The build downloads the javaagent jar from Maven Central |
 | **mutation** (`scripts/mutation-e2e.sh`) | inject 9 mutants into the agent SUT → measure e2e KILLED/SURVIVED |
 | **version canary** (`jacoco-canary.yml`) | hook compatibility across jacoco **0.8.11/0.8.12/0.8.13** |
 | **coverage** | `jacocoTestReport` measures agent self-coverage + CI summary/artifact |
 
 CI runs the agent suite on a **JDK 11/17/21 matrix** (with `-PcondyRelease` to exercise the Condy
-path), plus separate jobs for JDK 8 testkit compatibility, `samples/gradle-sample` (parallel REST
-Assured + JUnit 4), and `samples/maven-sample`. The testkit/plugin modules each have their own
-unit/functional tests.
+path, and including the OpenTelemetry e2e), plus separate jobs for JDK 8 testkit compatibility,
+`samples/gradle-sample` (parallel REST Assured + JUnit 4), `samples/maven-sample`, and a Spring Boot 3 +
+Micrometer application (`e2e-mm-boot3`). The testkit/plugin modules each have their own unit/functional tests.
 
 ```bash
 # Agent full suite (multi-module: tasks are prefixed with :agent:)
 JAVA_HOME=<jdk17+> ./gradlew :agent:test :agent:integrationTest :agent:e2eTest \
-                              :agent:e2eJakartaTest :agent:e2eCondyTest :agent:jacocoTestReport
+                              :agent:e2eJakartaTest :agent:e2eCondyTest :agent:otelWeaveE2e \
+                              :agent:jacocoTestReport
 JAVA_HOME=<jdk17+> ./gradlew test            # every module's unit/functional tests (testkit + plugins)
 JAVA_HOME=<jdk17+> ./gradlew -p samples/gradle-sample test   # plugin+testkit end-to-end sample
 JAVA_HOME=<jdk17+> scripts/mutation-e2e.sh   # mutation campaign
@@ -565,7 +764,10 @@ integration), line-level vanilla-equivalent `.exec` per testId, Baggage routing,
 whole-run aggregate file, failure isolation / memory cap / observability, jacoco option mirroring.
 
 **In-process path limitations**:
-- Coverage from work offloaded to async or thread-pool threads is not attributed to that test.
+- Coverage from work offloaded to async or thread-pool threads is not attributed to that test — **when
+  the baggage path (`test.id` header / JUnit automatic handling) is used**. When a tracer (OTel/Brave) is
+  active and `traceKeyAutoCreate=true`, async hand-offs within a single service are attributed (see
+  [Tracer trace-context consumption](#tracer-trace-context-consumption-async-per-test-coverage)).
 - **When an app background thread (scheduler, pool, …) executes instrumented code**, there is no
   context and the probes are dropped. In that case (1) with **two or more** concurrently active tests,
   the drop is not attributed to any test and is only counted in the global `ambiguousDrops` metric
@@ -597,18 +799,27 @@ whole-run aggregate file, failure isolation / memory cap / observability, jacoco
   test is not attributed — set `junit4Auto=false` for such suites, or keep the servlet (black-box) path
   in a separate task.
 
-**Phase 2 (non-goals)**: async/thread-pool context propagation, reactive (WebFlux) / gRPC, drain mode,
-time-based TTL eviction, JMX, backend upload.
+**Phase 2 (non-goals)**: reactive (WebFlux) / gRPC, drain mode, time-based TTL eviction, JMX, backend
+upload.
 
 > The end goal is a drop-in replacement for the serial JaCoCo collection layer of a Test Impact
 > Analysis pipeline.
 
 ## Design docs
 
+- Batch-listener and scheduled-run attribution, design spec (Korean): [`docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md`](docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md)
+- Batch-listener and scheduled-run attribution, requirements with the test that checks each (Korean): [`docs/superpowers/requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](docs/superpowers/requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md)
+- Tracer trace-context consumption, design spec (Korean): [`docs/superpowers/specs/2026-06-19-trace-context-per-test-coverage-design.md`](docs/superpowers/specs/2026-06-19-trace-context-per-test-coverage-design.md)
+- Tracer trace-context consumption, requirements (Korean): [`docs/superpowers/requirements/2026-06-19-trace-context-per-test-coverage-requirements.md`](docs/superpowers/requirements/2026-06-19-trace-context-per-test-coverage-requirements.md)
+- C1 implementation plan (English and Korean): [`docs/superpowers/plans/2026-06-19-trace-context-per-test-coverage-c1.md`](docs/superpowers/plans/2026-06-19-trace-context-per-test-coverage-c1.md)
+- Decision record — deactivate/clear semantics (Korean): [`docs/superpowers/decisions/2026-06-19-deactivate-clear-semantics.md`](docs/superpowers/decisions/2026-06-19-deactivate-clear-semantics.md)
+- Finding record — OTel Kafka consumer gap → C3 (Korean): [`docs/superpowers/decisions/2026-06-20-otel-weave-kafka-consumer-gap.md`](docs/superpowers/decisions/2026-06-20-otel-weave-kafka-consumer-gap.md)
 - Distribution & ergonomics (testkit + plugins): [`docs/superpowers/specs/2026-06-16-pjacoco-ergonomics-design.md`](docs/superpowers/specs/2026-06-16-pjacoco-ergonomics-design.md)
-- Agent design spec (v1): [`docs/superpowers/specs/2026-06-13-parallel-jacoco-design.md`](docs/superpowers/specs/2026-06-13-parallel-jacoco-design.md)
+- Agent design spec (v1, Korean): [`docs/superpowers/specs/2026-06-13-parallel-jacoco-design.md`](docs/superpowers/specs/2026-06-13-parallel-jacoco-design.md)
 - Publishing guide (release + secrets): [`docs/PUBLISHING.md`](docs/PUBLISHING.md)
 - Third-party licenses: [`THIRD-PARTY-LICENSES.md`](THIRD-PARTY-LICENSES.md)
+- M4 mechanism research and validation (Korean): [`docs/research/m4-mechanism/`](docs/research/m4-mechanism/)
+- E2E mutation report (Korean): [`docs/research/e2e-mutation-report.md`](docs/research/e2e-mutation-report.md)
 
 ## References
 
