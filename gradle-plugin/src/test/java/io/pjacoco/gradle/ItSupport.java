@@ -8,6 +8,15 @@ final class ItSupport {
     private ItSupport() {}
 
     /**
+     * Maven Central for a consumer build's third-party dependencies, never for pjacoco itself. The source
+     * tree keeps the version of the last release until the next bump, so a plain {@code mavenCentral()}
+     * listed before the flatDir serves the RELEASED agent and testkit and the test silently exercises
+     * those instead of the jars just built (which is what happened from the 3.0.0 release on).
+     */
+    static final String CENTRAL_WITHOUT_PJACOCO =
+            "mavenCentral { content { excludeGroup(\"dev.testseam.pjacoco\") } }";
+
+    /**
      * The pjacoco version injected by the build via {@code -Dpjacoco.it.version} (= {@code project.version}).
      * Fails fast if it is missing, so a misconfigured build can NOT silently fall back to a stale literal
      * default (P3-6: stale {@code "1.0.0"}/{@code "1.1.0"} defaults previously masked version mismatches).

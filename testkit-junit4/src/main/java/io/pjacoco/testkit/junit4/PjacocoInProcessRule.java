@@ -8,8 +8,8 @@ import org.junit.runner.Description;
  * JUnit 4 rule for IN-PROCESS per-test coverage: brackets each test method with
  * {@code CoverageControl.activate}/{@code deactivate} (via {@link InProcessBridge}) on the test
  * thread. The explicit alternative to the agent-side zero-touch path (the {@code ParentRunner.runLeaf}
- * weave); use this when {@code junit4Auto=false} or for explicit control. Reports pass/fail/skipped
- * (the agent-side path reports {@code unknown}). Distinct from {@code PjacocoRule} (HTTP/servlet path).
+ * weave); use this when {@code junit4Auto=false} or for explicit control. Reports pass/fail/skipped.
+ * A test marked {@link CoversScheduled} also takes the coverage of scheduled runs. Distinct from {@code PjacocoRule} (HTTP/servlet path).
  *
  * <pre>{@code @Rule public final PjacocoInProcessRule pjacoco = new PjacocoInProcessRule();}</pre>
  */
@@ -21,6 +21,9 @@ public final class PjacocoInProcessRule extends TestWatcher {
     protected void starting(Description description) {
         result = "skipped";
         InProcessBridge.activate(testId(description), null);
+        if (ScheduledSupport.coversScheduled(description)) {
+            InProcessBridge.claimScheduled(testId(description));
+        }
     }
 
     @Override

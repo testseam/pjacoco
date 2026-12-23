@@ -15,7 +15,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * AC-IP2: JUnit 4 in-process per-test coverage. Build A exercises the agent-side zero-touch path
- * (ParentRunner.runLeaf weave; no @Rule; result="unknown"), plus the @Parameterized (distinct .exec
+ * (ParentRunner.runLeaf weave; no @Rule), plus the @Parameterized (distinct .exec
  * per set) and @Test(timeout) (no .exec — FailOnTimeout runs the body on a new thread) cases. Build B
  * sets junit4Auto=false and exercises the explicit @Rule (result="passed") and confirms a no-@Rule
  * test then produces no .exec. JUnit 4 runs via the Vintage engine.
@@ -64,10 +64,10 @@ class PjacocoJUnit4InProcessFunctionalTest {
         assertTrue(result.task(":test").getOutcome() == TaskOutcome.SUCCESS, "consumer :test must pass");
         Path out = consumer.resolve("build/pjacoco");
 
-        // Agent-side zero-touch: per-test .exec with result=unknown.
+        // Agent-side zero-touch: per-test .exec with the test's result.
         String zt = read(out.resolve("com.consumer.ZeroTouchTest#coversA.json"));
         assertTrue(zt.contains("\"classCount\":1"), "zero-touch must record SutA; was: " + zt);
-        assertTrue(zt.contains("\"result\":\"unknown\""), "agent-side path uses result=unknown; was: " + zt);
+        assertTrue(zt.contains("\"result\":\"passed\""), "the agent-side path reports the result; was: " + zt);
 
         // @Parameterized: a distinct .exec per parameter set (run[0], run[1]).
         assertTrue(Files.exists(out.resolve("com.consumer.ParamTest#run[0].exec")), "param set 0 must have its own .exec");
@@ -123,6 +123,44 @@ class PjacocoJUnit4InProcessFunctionalTest {
                 "junit4Auto=false must disable the agent-side path (no .exec for a no-@Rule test)");
     }
 
+    @Test
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-026/027: the zero-touch path reports the result and honours @CoversScheduled")
+    void zeroTouchReportsResultsAndHonoursTheScheduledMark(@TempDir Path consumer) throws IOException {
+        Path repo = prepareRepo(consumer);
+        write(consumer.resolve("settings.gradle.kts"), "rootProject.name = \"consumer\"\n");
+        write(consumer.resolve("build.gradle.kts"), buildScript(repo, 6344, /* junit4Auto = */ true)
+                + "tasks.test { ignoreFailures = true }\n");
+        sutClasses(consumer);
+        write(consumer.resolve("src/test/java/com/consumer/ResultsTest.java"),
+                "package com.consumer;\n"
+              + "import io.pjacoco.testkit.junit4.CoversScheduled;\n"
+              + "import org.junit.*;\n"
+              + "public class ResultsTest {\n"
+              + "    @Test public void passes() { new SutA().f(5); }\n"
+              + "    @Test public void fails() { new SutA().f(5); Assert.fail(\"on purpose\"); }\n"
+              + "    @Test public void isSkipped() { new SutA().f(5); Assume.assumeTrue(false); }\n"
+              + "    @Test public void runsAnInvalidClass() {\n"
+              + "        new SutA().f(5);\n"
+              + "        Assert.assertEquals(1, org.junit.runner.JUnitCore.runClasses(NoTests.class).getFailureCount());\n"
+              + "    }\n"
+              + "    public static class NoTests { }\n"
+              + "    @CoversScheduled @Test public void marked() { new SutA().f(5); }\n"
+              + "}\n");
+
+        run(consumer);
+
+        Path out = consumer.resolve("build/pjacoco");
+        for (String[] expected : new String[][] {{"passes", "passed"}, {"fails", "failed"}, {"isSkipped", "skipped"},
+                {"runsAnInvalidClass", "passed"}}) {
+            String json = read(out.resolve("com.consumer.ResultsTest#" + expected[0] + ".json"));
+            assertTrue(json.contains("\"result\":\"" + expected[1] + "\""), expected[0] + " was: " + json);
+        }
+        // The agent runs without scheduleCapture here, so the one marked test shows up as the warning
+        // about a claim that cannot be honoured: the mark reached the agent.
+        String report = read(consumer.resolve("build/test-results/test/TEST-com.consumer.ResultsTest.xml"));
+        assertTrue(report.contains("com.consumer.ResultsTest#marked' asked for the coverage of scheduled runs"), report);
+    }
+
     // ---- shared scaffolding ----
 
     private Path prepareRepo(Path consumer) throws IOException {
@@ -138,7 +176,7 @@ class PjacocoJUnit4InProcessFunctionalTest {
         String version = ItSupport.itVersion();
         String junit4AutoLine = junit4Auto ? "" : "    junit4Auto.set(false)\n";
         return "plugins { java; id(\"dev.testseam.pjacoco\") }\n"
-              + "repositories { mavenCentral(); flatDir { dirs(\"" + repo.toUri().getPath() + "\") } }\n"
+              + "repositories { " + ItSupport.CENTRAL_WITHOUT_PJACOCO + "; flatDir { dirs(\"" + repo.toUri().getPath() + "\") } }\n"
               + "dependencies {\n"
               + "    testImplementation(\"dev.testseam.pjacoco:pjacoco-testkit-junit4:" + version + "\")\n"
               + "    testImplementation(\"dev.testseam.pjacoco:pjacoco-testkit-core:" + version + "\")\n"
