@@ -25,8 +25,8 @@ class ChannelLoggerTest {
         @Override public void close() { }
     }
 
-    private static ProbeInstrumentation.ChannelLogger channelWith(Collecting handler) {
-        ProbeInstrumentation.ChannelLogger channel = new ProbeInstrumentation.ChannelLogger();
+    private static ProbeRuntimes.ChannelLogger channelWith(Collecting handler) {
+        ProbeRuntimes.ChannelLogger channel = new ProbeRuntimes.ChannelLogger();
         channel.setUseParentHandlers(false);
         channel.addHandler(handler);
         return channel;
@@ -35,7 +35,7 @@ class ChannelLoggerTest {
     @Test
     void aClearedOrRaisedLevelDoesNotStopTheRequest() {
         Collecting handler = new Collecting();
-        ProbeInstrumentation.ChannelLogger channel = channelWith(handler);
+        ProbeRuntimes.ChannelLogger channel = channelWith(handler);
 
         channel.setLevel(null);            // what Logback's level propagator does to every JUL logger
         channel.setLevel(Level.OFF);
@@ -49,7 +49,7 @@ class ChannelLoggerTest {
     @Test
     void aParentAboveInfoDoesNotStopTheRequest() {
         Collecting handler = new Collecting();
-        ProbeInstrumentation.ChannelLogger channel = channelWith(handler);
+        ProbeRuntimes.ChannelLogger channel = channelWith(handler);
         java.util.logging.Logger parent = java.util.logging.Logger.getAnonymousLogger();
         parent.setLevel(Level.SEVERE);
         channel.setParent(parent);
@@ -65,7 +65,7 @@ class ChannelLoggerTest {
         // If the logger also refused to remove it, the handler would be registered twice and would
         // answer one request twice (seen as "[Z cannot be cast to Long" in RuntimeData.getProbes).
         Collecting handler = new Collecting();
-        ProbeInstrumentation.ChannelLogger channel = channelWith(handler);
+        ProbeRuntimes.ChannelLogger channel = channelWith(handler);
 
         channel.removeHandler(handler);
         channel.log(Level.INFO, "key", new Object[3]);
