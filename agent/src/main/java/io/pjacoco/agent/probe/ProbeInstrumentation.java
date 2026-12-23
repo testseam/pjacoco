@@ -62,7 +62,7 @@ public final class ProbeInstrumentation {
         // LoggerRuntime: in-process data channel for the instrumented classes' $jacocoInit. The global
         // RuntimeData accumulates EVERY probe (jacoco's base layer); the per-test bridge records the
         // additive per-test layer on top. Matches the validated spike.
-        IRuntime runtime = new LoggerRuntime();
+        IRuntime runtime = newRuntime(log);
         RuntimeData data = new RuntimeData();
         runtime.startup(data);
 
@@ -72,6 +72,73 @@ public final class ProbeInstrumentation {
         warmUp(instrumenter);
         inst.addTransformer(new JacocoTransformer(instrumenter, options, metrics, log), false);
         return data;
+    }
+
+    /**
+     * Creates the runtime, after putting {@link ChannelLogger} in place of the plain
+     * {@code java.util.logging} logger that {@link LoggerRuntime} would otherwise create.
+     *
+     * <p>{@code LoggerRuntime} hands each instrumented class its probe array through a
+     * {@code Logger.getLogger("jacoco-runtime").log(Level.INFO, key, args)} call in {@code $jacocoInit}.
+     * That only works while the call passes the logger's level check, and the application owns the
+     * level: Logback's level propagator, as Spring Boot sets it up, clears the level of every JUL logger
+     * and gives the root logger the application's root level, so with {@code logging.level.root=WARN}
+     * the INFO call is dropped. From then on every class that is initialized fails with
+     * {@code ClassCastException: Long cannot be cast to [Z}, which breaks the application, not just the
+     * coverage. ({@code LogManager.reset()} is not a problem: JaCoCo's handler puts itself back when it
+     * is closed.)
+     */
+    static IRuntime newRuntime(io.pjacoco.agent.observability.AgentLog log) {
+        try {
+            java.util.logging.LogManager manager = java.util.logging.LogManager.getLogManager();
+            ChannelLogger candidate = new ChannelLogger();
+            channel = candidate;   // strong reference: the LogManager only keeps a weak one
+            if (!manager.addLogger(candidate)
+                    && !(java.util.logging.Logger.getLogger(ChannelLogger.NAME) instanceof ChannelLogger)) {
+                // Either a logger of that name was created before the agent started, or this LogManager
+                // accepts no logger from outside (JBoss LogManager and the Log4j JUL bridge always answer
+                // false). The channel then stays as exposed to the logging configuration as it used to be.
+                channel = null;
+                if (log != null) {
+                    log.warn("runtime-channel", "could not install the agent's own '" + ChannelLogger.NAME
+                            + "' java.util.logging logger (LogManager: " + manager.getClass().getName()
+                            + "; it accepts no logger from outside, or one of that name already exists)."
+                            + " A logging configuration that raises the root level above INFO can break"
+                            + " instrumented classes");
+                }
+            }
+        } catch (Throwable t) {
+            // never fail the agent start over this: the plain logger still works with default logging
+        }
+        return new LoggerRuntime();
+    }
+
+    /** Keeps the registered {@link ChannelLogger} reachable from the moment it is handed to the LogManager. */
+    private static volatile ChannelLogger channel;
+
+    /**
+     * The logger {@link LoggerRuntime} sends its probe-array requests through, with its level pinned: it
+     * lets every record pass whatever level it or its parents are given. Handlers are left alone, because
+     * JaCoCo's handler already re-adds itself when a {@code LogManager.reset()} removes and closes it
+     * (keeping it from being removed as well would register it twice).
+     */
+    static final class ChannelLogger extends java.util.logging.Logger {
+        static final String NAME = "jacoco-runtime";
+
+        ChannelLogger() {
+            super(NAME, null);
+            super.setLevel(java.util.logging.Level.ALL);
+        }
+
+        @Override
+        public void setLevel(java.util.logging.Level newLevel) {
+            // pinned: the channel is not application logging
+        }
+
+        @Override
+        public boolean isLoggable(java.util.logging.Level level) {
+            return true;
+        }
     }
 
     private static void warmUp(Instrumenter instrumenter) {
