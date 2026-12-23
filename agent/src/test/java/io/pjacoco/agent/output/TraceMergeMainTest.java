@@ -186,4 +186,77 @@ class TraceMergeMainTest {
         System.arraycopy(more, 0, out, base.length, more.length);
         return out;
     }
+
+    @Test
+    @DisplayName("BSA-REQ-030: scheduled coverage that could not be read ends in exit code 3, with the rest written")
+    void unreadableScheduledCoverageIsExitCode3(@TempDir Path tmp) throws Exception {
+        Path bad = tmp.resolve("bad");
+        writeExec(bad.resolve("_scheduled"), "job-a", 7L, "com/x/Job");
+        Files.write(bad.resolve("_scheduled/runs-1-a-000000.tsv"), new byte[] {(byte) 0xff, '\n'});
+        Path good = tmp.resolve("good");
+        writeExec(good.resolve("_scheduled"), "job-a", 7L, "com/x/Job");
+        Files.write(good.resolve("_scheduled/runs-1-a-000000.tsv"), "1000\t1100\tjob-a\n".getBytes("UTF-8"));
+        Path windows = tmp.resolve("windows.tsv");
+        Files.write(windows, "900\t1200\tcom.x.T#m\n".getBytes("UTF-8"));
+        Path map = writeMapFile(tmp, "t", "com.x.T#m");
+        Path report = tmp.resolve("report");
+
+        int code = TraceMergeMain.run(new String[] {
+            "--service-dir", "bad=" + bad, "--service-dir", "good=" + good,
+            "--map", map.toString(), "--report", report.toString(), "--test-windows", windows.toString()});
+
+        assertEquals(3, code);
+        assertTrue(Files.exists(report.resolve("good/com.x.T#m.exec")), "the readable service is still merged");
+        assertEquals(0, TraceMergeMain.run(new String[] {
+            "--service-dir", "good=" + good, "--map", map.toString(), "--report", report.toString(),
+            "--test-windows", windows.toString()}), "nothing unreadable");
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-033: a merged trace exec carries the time span of its inputs")
+    void theMergedSessionSpansItsInputs(@TempDir Path tmp) throws Exception {
+        Path svc = tmp.resolve("svc");
+        Files.createDirectories(svc);
+        long[][] spans = {{2000L, 3000L}, {1000L, 1500L}};
+        Properties map = new Properties();
+        for (int i = 0; i < spans.length; i++) {
+            try (OutputStream os = Files.newOutputStream(svc.resolve("trace" + i + ".exec"))) {
+                ExecutionDataWriter w = new ExecutionDataWriter(os);
+                w.visitSessionInfo(new SessionInfo("trace" + i, spans[i][0], spans[i][1]));
+                w.visitClassExecution(new ExecutionData(1L, "com/x/A", new boolean[] {true}));
+            }
+            map.setProperty("trace" + i, "com.x.T#m");
+        }
+        Path mapFile = tmp.resolve("map.properties");
+        try (OutputStream os = Files.newOutputStream(mapFile)) { map.store(os, null); }
+        Path report = tmp.resolve("report");
+
+        assertEquals(0, TraceMergeMain.run(new String[] {"--service-dir", "svc=" + svc,
+            "--map", mapFile.toString(), "--report", report.toString()}));
+
+        org.jacoco.core.tools.ExecFileLoader loader = new org.jacoco.core.tools.ExecFileLoader();
+        loader.load(report.resolve("svc/com.x.T#m.exec").toFile());
+        SessionInfo session = loader.getSessionInfoStore().getInfos().get(0);
+        assertEquals("com.x.T#m", session.getId());
+        assertEquals(1000L, session.getStartTimeStamp());
+        assertEquals(3000L, session.getDumpTimeStamp());
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-030: a test exec that cannot be written ends in exit code 1 and does not stop the others")
+    void anUnwritableTestExecIsExitCode1(@TempDir Path tmp) throws Exception {
+        Path svc = tmp.resolve("svc");
+        writeExec(svc.resolve("_scheduled"), "job-a", 7L, "com/x/Job");
+        Files.write(svc.resolve("_scheduled/runs-1-a-000000.tsv"), "1000\t1100\tjob-a\n".getBytes("UTF-8"));
+        Path windows = tmp.resolve("windows.tsv");
+        Files.write(windows, "900\t1200\tA\n900\t1200\tB\n".getBytes("UTF-8"));
+        Path report = tmp.resolve("report");
+        Files.createDirectories(report.resolve("svc/A.exec/in-the-way"));
+
+        int code = TraceMergeMain.run(new String[] {"--service-dir", "svc=" + svc,
+            "--map", writeMapFile(tmp, "t", "x").toString(), "--report", report.toString(), "--test-windows", windows.toString()});
+
+        assertEquals(1, code);
+        assertTrue(Files.isRegularFile(report.resolve("svc/B.exec")), "the other test is still written");
+    }
 }

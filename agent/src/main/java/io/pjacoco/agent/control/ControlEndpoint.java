@@ -145,9 +145,15 @@ public final class ControlEndpoint {
         Map<String, String> q = query(ex);
         String testId = q.get("testId");
         if (testId == null) { respond(ex, 400, "missing testId"); return; }
+        // Like an unsupported stop format: a typo must not start a test that silently lacks what was asked for.
+        String scheduled = q.get("scheduled");
+        if (scheduled != null && !"true".equalsIgnoreCase(scheduled) && !"false".equalsIgnoreCase(scheduled)) {
+            respond(ex, 400, "unsupported scheduled value '" + scheduled + "' (use true or false)");
+            return;
+        }
         registry.start(testId, q.get("shardId"), q.get("commitSha"));
         // BSA-REQ-021: the test takes the coverage of scheduled runs that overlap its window
-        if (parseBoolean(q.get("scheduled"), false)) registry.claimScheduled(testId);
+        if (parseBoolean(scheduled, false)) registry.claimScheduled(testId);
         respond(ex, 200, "started " + testId);
     }
 

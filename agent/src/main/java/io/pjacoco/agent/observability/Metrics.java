@@ -48,7 +48,7 @@ public final class Metrics {
     /** Listener calls whose batch named two or more tests (coverage merged into each registered one). */
     public final AtomicLong mixedBatches = new AtomicLong();
     /** Scheduled executions captured with coverage ({@code scheduleCapture}). */
-    public final AtomicLong scheduledRuns = new AtomicLong();
+    public final AtomicLong scheduledExecutions = new AtomicLong();
     /** Distinct coverage shapes of scheduled executions written under {@code _scheduled/}. */
     public final AtomicLong scheduledShapes = new AtomicLong();
     /** Scheduled executions folded into the per-JVM overflow shape because the shape cap was reached. */
@@ -78,7 +78,7 @@ public final class Metrics {
                 + " ambiguousDrops=" + ambiguousDrops.get()
                 + " unsafeTestKeys=" + unsafeTestKeys.get()
                 + " mixedBatches=" + mixedBatches.get()
-                + " scheduledRuns=" + scheduledRuns.get()
+                + " scheduledExecutions=" + scheduledExecutions.get()
                 + " scheduledShapes=" + scheduledShapes.get()
                 + " scheduledShapeOverflow=" + scheduledShapeOverflow.get()
                 + " scheduledRunsMerged=" + scheduledRunsMerged.get();

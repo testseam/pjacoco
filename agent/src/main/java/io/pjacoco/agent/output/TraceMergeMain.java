@@ -27,7 +27,8 @@ import java.util.Map;
  * ({@code <serviceDir>/_scheduled/}) is merged into the tests whose window it overlaps; see
  * {@link ScheduledWindowMerger}.
  *
- * <p>Exit codes: 0 = success, 2 = argument/usage error, 1 = execution error.
+ * <p>Exit codes: 0 = success, 1 = execution error (something could not be written), 2 = argument/usage
+ * error, 3 = everything readable was merged and written, but part of the scheduled coverage could not be read.
  */
 public final class TraceMergeMain {
 
@@ -132,6 +133,7 @@ public final class TraceMergeMain {
 
         // Service directories for the scheduled-run merge, resolved the way each mode resolves them.
         Map<String, java.nio.file.Path> scheduleServiceDirs = new LinkedHashMap<String, java.nio.file.Path>();
+        boolean scheduledComplete = true;
 
         // ---- Dispatch to the appropriate merge mode ----
         try {
@@ -143,7 +145,9 @@ public final class TraceMergeMain {
                     drainWaitMs,
                     DistributedCollector.THREAD_SLEEP,
                     metrics);
-                if (windows != null) discoverServiceDirs(Paths.get(sharedArg), scheduleServiceDirs);
+                if (windows != null && !discoverServiceDirs(Paths.get(sharedArg), scheduleServiceDirs)) {
+                    scheduledComplete = false;
+                }
             } else {
                 // Build service map from repeated --service-dir name=path
                 Map<String, java.nio.file.Path> serviceDirs =
@@ -159,19 +163,34 @@ public final class TraceMergeMain {
                 scheduleServiceDirs.putAll(serviceDirs);
             }
             if (windows != null) {
-                mergeScheduledRuns(scheduleServiceDirs, windows, scheduleSlackMs, Paths.get(reportArg), scheduled);
+                scheduledComplete &= mergeScheduledRuns(
+                        scheduleServiceDirs, windows, scheduleSlackMs, Paths.get(reportArg), scheduled);
             }
         } catch (Exception e) {
             System.err.println("[pjacoco] merge failed: " + e);
             return 1;
         }
 
+        if (scheduled.writeFailures > 0) {
+            System.err.println("[pjacoco] " + scheduled.writeFailures + " test exec(s) could not be written (see above)");
+            return 1;
+        }
+        if (!scheduledComplete) {
+            System.err.println("[pjacoco] scheduled coverage is incomplete (see above); everything readable was written");
+            return EXIT_SCHEDULED_INCOMPLETE;
+        }
         return 0;
     }
 
-    /** Sub-directories of the shared volume, as {@link DistributedCollector} discovers them. */
-    private static void discoverServiceDirs(java.nio.file.Path shared, Map<String, java.nio.file.Path> out) {
-        if (!java.nio.file.Files.isDirectory(shared)) return;
+    /** Everything readable was merged and written, but some scheduled coverage could not be read. */
+    static final int EXIT_SCHEDULED_INCOMPLETE = 3;
+
+    /**
+     * Sub-directories of the shared volume, as {@link DistributedCollector} discovers them.
+     * @return false if the volume could not be listed completely
+     */
+    private static boolean discoverServiceDirs(java.nio.file.Path shared, Map<String, java.nio.file.Path> out) {
+        if (!java.nio.file.Files.isDirectory(shared)) return true;
         try (java.nio.file.DirectoryStream<java.nio.file.Path> stream = java.nio.file.Files.newDirectoryStream(shared)) {
             for (java.nio.file.Path entry : stream) {
                 String name = entry.getFileName().toString();
@@ -180,27 +199,36 @@ public final class TraceMergeMain {
             }
         } catch (Exception e) {
             System.err.println("[pjacoco] failed to list shared volume '" + shared + "': " + e);
+            return false;
         }
+        return true;
     }
 
-    /** Best-effort per service, like the trace merge: one broken service does not stop the others. */
-    private static void mergeScheduledRuns(Map<String, java.nio.file.Path> serviceDirs,
+    /**
+     * Best-effort per service, like the trace merge: one broken service does not stop the others.
+     * @return false if an index, a shape exec or a whole service could not be read
+     */
+    private static boolean mergeScheduledRuns(Map<String, java.nio.file.Path> serviceDirs,
             List<ScheduledWindowMerger.Window> windows, long slackMillis, java.nio.file.Path reportDir,
             ScheduledWindowMerger.Result result) {
         ScheduledWindowMerger merger = new ScheduledWindowMerger();
+        boolean everyServiceMerged = true;
         for (Map.Entry<String, java.nio.file.Path> e : serviceDirs.entrySet()) {
             try {
                 merger.merge(e.getValue(), windows, slackMillis, reportDir.resolve(e.getKey()), result);
             } catch (Throwable t) {
                 System.err.println("[pjacoco] scheduled-run merge failed for service '" + e.getKey() + "': " + t);
+                everyServiceMerged = false;
             }
         }
         System.err.println("[pjacoco] scheduled runs: merged into " + result.testsMerged + " test exec(s)"
                 + (result.malformedLines > 0 ? ", " + result.malformedLines + " malformed line(s) skipped" : "")
                 + (result.unsafeNames > 0 ? ", " + result.unsafeNames + " unsafe name(s) skipped" : "")
                 + (result.unreadableExecs > 0 ? ", " + result.unreadableExecs + " unreadable exec(s) skipped" : "")
+                + (result.unreadableIndexes > 0 ? ", " + result.unreadableIndexes + " unreadable index file(s) skipped" : "")
                 + (result.truncatedWindows > 0 ? ", " + result.truncatedWindows
                         + " window(s) start before the retained index (#dropped-before): may be incomplete" : ""));
+        return everyServiceMerged && result.unreadableIndexes == 0 && result.unreadableExecs == 0;
     }
 
     /** Prints a usage message to stderr and returns exit code 2. */

@@ -125,7 +125,7 @@ class ScheduleWeaveIT {
 
         assertEquals(ScheduleNames.stem("quartz-reports.nightly"), ScheduleFixtures.SEEN.get());
         assertEquals(1, index().size());
-        assertEquals(1L, metrics.scheduledRuns.get());
+        assertEquals(1L, metrics.scheduledExecutions.get());
         assertNull(CoverageContext.get());
     }
 
@@ -148,7 +148,7 @@ class ScheduleWeaveIT {
     void nestedJobStaysInTheOuterRun() throws Exception {
         new ScheduleFixtures.OuterJob().execute(quartzContext(ScheduleFixtures.OuterJob.class, "outer"));
         assertEquals(ScheduleNames.stem("quartz-reports.outer"), ScheduleFixtures.SEEN.get());
-        assertEquals(1L, metrics.scheduledRuns.get());
+        assertEquals(1L, metrics.scheduledExecutions.get());
     }
 
     @Test
@@ -163,7 +163,7 @@ class ScheduleWeaveIT {
         assertEquals("ScheduleIT#direct", ScheduleFixtures.SEEN.get());
         assertSame(test, CoverageContext.get());
         assertTrue(test.snapshot().get(ScheduleFixtures.CLASS_ID).probes()[1]);
-        assertEquals(0L, metrics.scheduledRuns.get());
+        assertEquals(0L, metrics.scheduledExecutions.get());
     }
 
     @Test
@@ -266,6 +266,6 @@ class ScheduleWeaveIT {
                 .execute(quartzContext(ScheduleFixtures.DirectJob.class, "ghost"));
 
         assertEquals(ScheduleNames.stem("quartz-reports.ghost"), ScheduleFixtures.SEEN.get());
-        assertEquals(1L, metrics.scheduledRuns.get());
+        assertEquals(1L, metrics.scheduledExecutions.get());
     }
 }

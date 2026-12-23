@@ -278,7 +278,7 @@ public final class ScheduledRunRecorder implements ScheduleAttribution {
     /** Guarded by this. */
     private void publish(String jobStem, Map<Long, ClassProbes> snapshot, String shapeId,
                          long start, long end) {
-        metrics.scheduledRuns.incrementAndGet();
+        metrics.scheduledExecutions.incrementAndGet();
         String stem = jobStem + "-" + shapeId;
         Shape shape = shapes.get(stem);
         if (shape == null) {

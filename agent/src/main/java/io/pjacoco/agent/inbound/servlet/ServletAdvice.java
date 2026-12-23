@@ -172,6 +172,8 @@ public final class ServletAdvice {
         if (TestKeys.isSafeExternalKey(key)) return true;
         Metrics m = metrics;
         if (m != null) m.unsafeTestKeys.incrementAndGet();
+        TestStoreRegistry reg = registry;
+        if (reg != null) reg.warnUnsafeKey(key);
         return false;
     }
 

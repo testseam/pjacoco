@@ -3,6 +3,7 @@ package io.pjacoco.agent.control;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.pjacoco.agent.AgentOptions;
 import io.pjacoco.agent.mapping.TestIdMappingRegistry;
@@ -94,5 +95,17 @@ class ControlEndpointTest {
             if (line.contains("[WARN]") && line.contains("scheduleCapture")) warnings++;
         }
         assertEquals(1, warnings, captured.toString("UTF-8"));
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-025: a value of scheduled other than true or false is refused and starts nothing")
+    void anUnknownScheduledValueIs400AndStartsNothing() throws Exception {
+        for (String value : new String[] {"yes", "1", "ture", ""}) {
+            assertEquals(400, post("/__coverage__/test/start?testId=S1&scheduled=" + value), "'" + value + "'");
+            assertNull(registry.peek("S1"), "'" + value + "'");
+        }
+        assertEquals(200, post("/__coverage__/test/start?testId=S1&scheduled=TRUE"));
+        assertTrue(registry.peek("S1").claimsScheduled());
+        assertEquals(200, post("/__coverage__/test/start?testId=S2"));
     }
 }
