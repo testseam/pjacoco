@@ -52,8 +52,9 @@ public final class CoverageControl {
     /**
      * Marks the active test {@code testId} as taking the coverage of scheduled runs (Spring
      * {@code @Scheduled}, Quartz) that overlap its window; it is merged when the test is deactivated.
-     * Call after {@link #activate}. No-op without {@code scheduleCapture}, for an unknown test, or
-     * before the agent is wired. Added in the BSA cycle: older agents do not have it.
+     * Call after {@link #activate}. Without {@code scheduleCapture} nothing is merged, and the agent logs
+     * a warning the first time this happens in a JVM. No-op for an unknown test or before the agent is
+     * wired. Added in the BSA cycle: older agents do not have it.
      */
     public static void claimScheduled(String testId) {
         try {

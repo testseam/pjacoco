@@ -87,7 +87,8 @@ final class PjacocoArgs {
             }
             if (!isOptionValue(value)) {
                 throw new IllegalArgumentException("pjacoco.agentOptions: the value of '" + name + "' must not"
-                        + " be empty or contain a comma, whitespace, a control character or a quote");
+                        + " be empty, contain a comma, whitespace, a control character or a quote, or end in"
+                        + " a backslash");
             }
             opts.append(',').append(name).append('=').append(value);
         }
@@ -110,10 +111,11 @@ final class PjacocoArgs {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
-    /** The agent splits its argument at commas; a space or a quote would not survive every way the
-     *  argument is handed to a JVM (a shell line, Maven's argLine). */
+    /** The agent splits its argument at commas. A space, a quote or a trailing backslash does not survive
+     *  Maven's argLine (the argument is put in double quotes there), and both plugins keep the same rules.
+     *  Shell characters such as {@code $} are not refused: neither Gradle nor surefire goes through a shell. */
     private static boolean isOptionValue(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value == null || value.isEmpty() || value.charAt(value.length() - 1) == '\\') {
             return false;
         }
         for (int i = 0; i < value.length(); i++) {

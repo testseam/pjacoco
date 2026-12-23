@@ -91,6 +91,13 @@ public final class Bootstrap {
         // Retain the global RuntimeData so the shutdown hook can dump the whole-run aggregate.
         final RuntimeData runtimeData = ProbeInstrumentation.install(inst, options, metrics, log);
 
+        // The recorder is wired into the registry further down, after the weaves; the control endpoint
+        // opens first. Tell the registry now, so a test that claims scheduled coverage in between is not
+        // warned that capture is off (BSA-REQ-023).
+        if (options.scheduleCapture()) {
+            registry.scheduleCaptureConfigured();
+        }
+
         // Best-effort control endpoint (the in-process path never calls it; a bind clash is harmless there).
         // REQ-U01: control=false skips it entirely (pure aggregate/in-process users avoid the bind cost and
         // port conflicts); port=0 binds an ephemeral port, surfaced via the pjacoco.control-port property.

@@ -35,6 +35,22 @@ class PjacocoAgentOptionsFunctionalTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-050: pjacoco.agentJvmArg, the argument for a separately launched server, carries the option")
+    void agentJvmArgPropertyCarriesAgentOptions(@TempDir Path consumer) throws IOException {
+        writeConsumer(consumer, "agentOptions.put(\"commitSha\", providers.gradleProperty(\"sha\").get())");
+
+        BuildResult result = GradleRunner.create().withProjectDir(consumer.toFile()).withPluginClasspath()
+                .withArguments("printAgentArg", "-Psha=abc123", "-q").build();
+
+        String printed = null;
+        for (String line : result.getOutput().split("\n")) {
+            if (line.startsWith("AGENT_ARG=")) printed = line.trim();
+        }
+        assertTrue(printed != null && printed.startsWith("AGENT_ARG=-javaagent:"), result.getOutput());
+        assertTrue(printed.endsWith(",commitSha=abc123"), printed);
+    }
+
+    @Test
     @DisplayName("BSA-REQ-050: changing an agent option runs the attached task again")
     void changingAnAgentOptionReRunsTheTask(@TempDir Path consumer) throws IOException {
         writeConsumer(consumer, "agentOptions.put(\"commitSha\", providers.gradleProperty(\"sha\").get())");
@@ -100,7 +116,10 @@ class PjacocoAgentOptionsFunctionalTest {
               + "    attachTo.set(listOf(\"test\"))\n"
               + "    " + agentOptionsLine + "\n"
               + "}\n"
-              + "tasks.test { useJUnitPlatform() }\n");
+              + "tasks.test { useJUnitPlatform() }\n"
+              + "tasks.register(\"printAgentArg\") {\n"
+              + "    doLast { println(\"AGENT_ARG=\" + pjacoco.agentJvmArg.get()) }\n"
+              + "}\n");
         write(consumer.resolve("src/main/java/com/consumer/Sut.java"),
                 "package com.consumer;\npublic class Sut { public int f(int n) { if (n < 0) return -1; return 1; } }\n");
         write(consumer.resolve("src/test/java/com/consumer/SutTest.java"),
