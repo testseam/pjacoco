@@ -81,7 +81,7 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 > - **Maven 의존성·Maven 플러그인:** 옛 좌표에 3.x 버전으로 올리면 relocation POM이 새 좌표로 넘겨 줍니다
 >   (Maven·Gradle 모두 따라감, 빌드 로그에 relocation 경고). 경고를 없애려면 groupId를 바꾸세요.
 > - **Gradle 플러그인 id:** Plugin Portal에는 id 이전 기능이 없어 옛 id는 **2.1.0이 마지막**입니다.
->   `plugins { id("dev.testseam.pjacoco") version "3.0.0" }`로 바꿔야 3.x를 받습니다.
+>   `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`로 바꿔야 3.x를 받습니다.
 > - 같은 빌드에 옛 좌표 2.x와 새 좌표 3.x가 함께 들어오면 groupId가 달라 충돌로 잡히지 않고 클래스가
 >   두 번 실립니다. 모두 새 좌표로 맞추세요.
 >
@@ -93,7 +93,7 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 > maven-plugin)는 Maven Central에서 바로 resolve됩니다 — **Maven 사용자는 아래 예시를 그대로 복사해
 > 쓰면 됩니다.** 별도 저장소 설정 불필요.
 >
-> ✅ **Gradle Plugin Portal 공개 완료:** `plugins { id("dev.testseam.pjacoco") version "3.0.0" }`
+> ✅ **Gradle Plugin Portal 공개 완료:** `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`
 > 가 Portal에서 바로 resolve됩니다 — 별도 설정 없이 아래 예시를 그대로 사용하세요.
 >
 > (소스 전체를 로컬 설치하려면 `./scripts/install-local.sh` — agent·testkit·플러그인 2종을 한 번에 설치)
@@ -104,11 +104,11 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 >
 > ```bash
 > # v1.4.1+ jar에는 POM이 내장돼 있어 GAV 지정 없이 설치됩니다. 순서: agent 먼저(플러그인·킷이 참조).
-> mvn install:install-file -Dfile=pjacoco-agent-3.0.0.jar \
->   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.0 -Dpackaging=jar   # agent는 shaded jar라 GAV 지정
-> mvn install:install-file -Dfile=pjacoco-testkit-3.0.0.jar            # POM 내장
-> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.0.jar     # POM 내장 (testkit-core를 transitive로 끌어옴)
-> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.0.jar       # POM 내장
+> mvn install:install-file -Dfile=pjacoco-agent-3.0.1.jar \
+>   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.1 -Dpackaging=jar   # agent는 shaded jar라 GAV 지정
+> mvn install:install-file -Dfile=pjacoco-testkit-3.0.1.jar            # POM 내장
+> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.1.jar     # POM 내장 (testkit-core를 transitive로 끌어옴)
+> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.1.jar       # POM 내장
 > ```
 > ≤1.4.0 릴리스 jar에는 testkit POM이 없어 stub POM으로 설치되며, 그 경우 `pjacoco-testkit`(core)를
 > 의존성에 **직접** 추가해야 합니다.
@@ -123,15 +123,15 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 **Gradle** (`build.gradle.kts`):
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.0" }
+plugins { id("dev.testseam.pjacoco") version "3.0.1" }
 
 pjacoco {
     includes.set(listOf("com.example.*"))
     attachTo.set(listOf("integrationTest"))   // 이 테스트 태스크 JVM에 에이전트 + control-url 자동 주입
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.0")
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.0")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.1")
 }
 ```
 
@@ -164,7 +164,7 @@ class OwnerBlackBoxIT {
 
 ```xml
 <plugin>
-  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.0</version>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.1</version>
   <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
   <configuration><includes><include>com.example.*</include></includes></configuration>
 </plugin>
@@ -181,7 +181,7 @@ class OwnerBlackBoxIT {
 
 > ⚠️ **v3.0.0 이하의 알려진 문제: 에이전트가 붙은 앱이 깨질 수 있습니다.** 클래스가 처음 쓰일 때 `$jacocoInit`에서
 > `ClassCastException: java.lang.Long cannot be cast to [Z`로 초기화에 실패합니다. 에이전트가 `java.util.logging`을
-> 거쳐 데이터를 넘기기 때문이고, 다음 구성에서 확인했습니다. v3.0.0 다음 릴리스에서 고쳤습니다.
+> 거쳐 데이터를 넘기기 때문이고, 다음 구성에서 확인했습니다. v3.0.1에서 고쳤습니다.
 >
 > - 독립 실행 Tomcat(`catalina.sh`): 웹앱 요청이 HTTP 500이 됩니다.
 > - `java.util.logging.manager`를 JBoss LogManager나 Log4j의 JUL 브리지로 바꾼 JVM
@@ -207,14 +207,14 @@ JUnit 5 익스텐션이 스위트 전체에 자동 적용됩니다(애너테이�
 > 로컬 설치 불필요.
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.0" }
+plugins { id("dev.testseam.pjacoco") version "3.0.1" }
 
 pjacoco {
     attachTo.set(listOf("test"))          // 에이전트를 주입할 테스트 태스크 이름
     includes.set(listOf("com.example.*")) // 인-프로세스 경로는 control-url 불필요
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.0")   // JUnit 5 자동 적용
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")   // JUnit 5 자동 적용
     // JUnit 4는 에이전트만으로 동작 — 의존성·@Rule 불필요
 }
 ```
@@ -408,7 +408,7 @@ JMS는 문자열 프로퍼티(JMS 규격이 프로퍼티 이름에 하이픈을 
 `agentOptions`로 줍니다(Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`, Maven
 `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
 
-**배치 리스너** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; v3.0.0 다음 릴리스부터)는
+**배치 리스너** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; v3.0.1부터)는
 한 번의 호출이 여러 레코드를 처리하므로, 배치 안의 헤더 값으로 귀속을 정합니다. AMQP에서는 리스너가
 `List<Message>`를 받는 구성이 대상입니다(컨테이너 팩토리의 `setBatchListener(true)` + `setConsumerBatchEnabled(true)`).
 
@@ -439,11 +439,7 @@ JMS는 문자열 프로퍼티(JMS 규격이 프로퍼티 이름에 하이픈을 
 
 ## 스케줄 실행의 테스트별 귀속
 
-> **버전.** 이 절의 기능은 v3.0.0에 없습니다. v3.0.0 에이전트는 `scheduleCapture`를 `unknown option` 경고와
-> 함께 무시합니다. v3.0.0 다음 릴리스부터 들어가며, 그 전에는 소스에서 빌드한 에이전트와 테스트킷이
-> 필요합니다. 로컬 저장소에 설치할 때는 `./scripts/install-local.sh 3.0.1-SNAPSHOT`처럼 다른 버전 이름을
-> 지정하고, 빌드 스크립트의 플러그인·테스트킷 버전도 그 이름으로 맞추세요(Maven 플러그인은 자기와 같은 버전의
-> 에이전트를 연결합니다). 버전을 주지 않으면 3.0.0으로 설치되어 Maven Central의 3.0.0과 구별되지 않습니다.
+> **버전.** v3.0.1부터 쓸 수 있습니다. v3.0.0 이하의 에이전트는 `scheduleCapture`를 `unknown option` 경고와 함께 무시합니다.
 
 스케줄러가 시계로 시작한 실행(Spring `@Scheduled`, Quartz `Job`)에는 테스트 식별 값을 실어 올 헤더도
 부모 trace도 없습니다. 그래서 기본 동작에서는 그 코드가 어느 테스트의 `.exec`에도 들어가지 않습니다.
@@ -585,7 +581,7 @@ coverage/_scheduled/
 
 ```bash
 # 특정 버전 받기 (버전은 Releases 페이지에서 확인)
-wget https://github.com/testseam/pjacoco/releases/download/v3.0.0/pjacoco-agent-3.0.0.jar
+wget https://github.com/testseam/pjacoco/releases/download/v3.0.1/pjacoco-agent-3.0.1.jar
 # 또는 gh CLI로 최신 릴리스에서 받기
 gh release download --repo testseam/pjacoco --pattern 'pjacoco-agent-*.jar'
 # 또는 직접 빌드 (JDK 17+ 필요; 산출물은 Java 8 호환)
@@ -632,7 +628,7 @@ testId의 stop은 text/binary 모두 **404**(≤1.4.0의 text 경로는 거짓 `
 
 ### 에이전트 옵션
 
-**빌드 플러그인에서 옵션 주기 (v3.0.0 다음 릴리스부터).** 아래 표의 옵션 중 플러그인 설정에 항목이 따로 없는 것은
+**빌드 플러그인에서 옵션 주기 (v3.0.1부터).** 아래 표의 옵션 중 플러그인 설정에 항목이 따로 없는 것은
 `agentOptions`에 이름과 값으로 넣습니다. `attachTo` 태스크에 연결되는 에이전트와 `pjacoco.agentJvmArg`(별도
 서버용) 양쪽에 `,이름=값`으로 붙습니다.
 

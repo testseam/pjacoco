@@ -198,7 +198,7 @@ jobs:
             || { echo "::error::maven-sample did not produce T1.exec with the locally installed artifacts"; exit 1; }
           ls "$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-agent" | grep -qx '0.0.0-ci' \
             || { echo "::error::the 0.0.0-ci agent is missing"; exit 1; }
-          test ! -d "$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-agent/3.0.0" \
+          test "$(find "$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-agent" -mindepth 1 -maxdepth 1 -type d | wc -l)" -eq 1 \
             || { echo "::error::the sample pulled the released agent instead of the installed one"; exit 1; }
 
   mm-e2e:

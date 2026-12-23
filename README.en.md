@@ -85,7 +85,7 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 >   a relocation POM forwards to the new coordinates (Maven and Gradle both follow it, with a relocation
 >   warning in the build log). Change the groupId to silence the warning.
 > - **Gradle plugin id:** the Plugin Portal cannot relocate plugin ids, so the old id stops at **2.1.0**.
->   Switch to `plugins { id("dev.testseam.pjacoco") version "3.0.0" }` to get 3.x.
+>   Switch to `plugins { id("dev.testseam.pjacoco") version "3.0.1" }` to get 3.x.
 > - If one build pulls in both old-coordinate 2.x and new-coordinate 3.x, the differing groupIds are not
 >   seen as a conflict and the classes load twice. Move everything to the new coordinates.
 >
@@ -96,7 +96,7 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 > the four testkits, and the maven-plugin) resolve straight from Maven Central — **Maven users can
 > copy the examples below verbatim.** No extra repository configuration needed.
 >
-> ✅ **Published on the Gradle Plugin Portal:** `plugins { id("dev.testseam.pjacoco") version "3.0.0" }`
+> ✅ **Published on the Gradle Plugin Portal:** `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`
 > resolves straight from the Portal — copy the examples below verbatim, no extra setup.
 >
 > (To install everything from source in one step: `./scripts/install-local.sh`.)
@@ -108,11 +108,11 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 >
 > ```bash
 > # v1.4.1+ jars embed their POMs, so they install without GAV flags. Order: agent first (the plugin and testkits reference it).
-> mvn install:install-file -Dfile=pjacoco-agent-3.0.0.jar \
->   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.0 -Dpackaging=jar   # agent is a shaded jar, so pass the GAV
-> mvn install:install-file -Dfile=pjacoco-testkit-3.0.0.jar            # embedded POM
-> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.0.jar     # embedded POM (pulls testkit-core transitively)
-> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.0.jar       # embedded POM
+> mvn install:install-file -Dfile=pjacoco-agent-3.0.1.jar \
+>   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.1 -Dpackaging=jar   # agent is a shaded jar, so pass the GAV
+> mvn install:install-file -Dfile=pjacoco-testkit-3.0.1.jar            # embedded POM
+> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.1.jar     # embedded POM (pulls testkit-core transitively)
+> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.1.jar       # embedded POM
 > ```
 > ≤1.4.0 release jars carry no testkit POMs, so they install with stub POMs — in that case add
 > `pjacoco-testkit` (core) to your dependencies **manually**.
@@ -127,15 +127,15 @@ examples: [`samples/gradle-sample`](samples/gradle-sample) · [`samples/maven-sa
 **Gradle** (`build.gradle.kts`):
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.0" }
+plugins { id("dev.testseam.pjacoco") version "3.0.1" }
 
 pjacoco {
     includes.set(listOf("com.example.*"))
     attachTo.set(listOf("integrationTest"))   // inject the agent + control-url into this test JVM
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.0")
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.0")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.1")
 }
 ```
 
@@ -170,7 +170,7 @@ class OwnerBlackBoxIT {
 
 ```xml
 <plugin>
-  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.0</version>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.1</version>
   <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
   <configuration><includes><include>com.example.*</include></includes></configuration>
 </plugin>
@@ -187,8 +187,8 @@ class OwnerBlackBoxIT {
 
 > ⚠️ **Known problem up to v3.0.0: an application can break once the agent is attached.** Classes fail to
 > initialize on first use with `ClassCastException: java.lang.Long cannot be cast to [Z` in `$jacocoInit`, because
-> the agent handed data over through `java.util.logging`. Seen with the set-ups below; fixed in the release
-> after v3.0.0.
+> the agent handed data over through `java.util.logging`. Seen with the set-ups below; fixed in
+> v3.0.1.
 >
 > - standalone Tomcat (`catalina.sh`): requests to the web application end in HTTP 500
 > - a JVM whose `java.util.logging.manager` is JBoss LogManager or the Log4j JUL bridge
@@ -211,14 +211,14 @@ Maven you enable it via `junit-platform.properties` (covered under "JUnit 5 auto
 below). JUnit 4 is handled by the agent, so it needs no `@Rule` either.
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.0" }
+plugins { id("dev.testseam.pjacoco") version "3.0.1" }
 
 pjacoco {
     attachTo.set(listOf("test"))          // the test task(s) to inject the agent into
     includes.set(listOf("com.example.*")) // the in-process path needs no control-url
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.0")   // JUnit 5 applied automatically
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")   // JUnit 5 applied automatically
     // JUnit 4 works from the agent alone — no dependency, no @Rule
 }
 ```
@@ -419,8 +419,8 @@ name, so use one like `xTestId`), for AMQP as a message header
 the agent, pass the option through `agentOptions` (Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`,
 Maven `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
 
-A **batch listener** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; from the release
-after v3.0.0) handles several records in one call, so the header values in the batch decide. For AMQP this
+A **batch listener** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; from v3.0.1
+on) handles several records in one call, so the header values in the batch decide. For AMQP this
 is a listener that receives a `List<Message>` (`setBatchListener(true)` + `setConsumerBatchEnabled(true)` on
 the container factory).
 
@@ -454,12 +454,8 @@ the container factory).
 
 ## Per-test attribution of scheduled executions
 
-> **Version.** This section is not in v3.0.0: a v3.0.0 agent ignores `scheduleCapture` with an
-> `unknown option` warning. It ships in the release after v3.0.0; until then you need an agent and testkit
-> built from source. When installing them into your local repository, give another version name, e.g.
-> `./scripts/install-local.sh 3.0.1-SNAPSHOT`, and use that version for the plugin and the testkit in your
-> build (the Maven plugin attaches the agent of its own version). Without a version they install as 3.0.0
-> and cannot be told apart from the 3.0.0 on Maven Central.
+> **Version.** Available from v3.0.1 on. An agent up to v3.0.0 ignores `scheduleCapture` with an `unknown option`
+> warning.
 
 An execution the scheduler starts by the clock (Spring `@Scheduled`, a Quartz `Job`) has neither a header
 nor a parent trace to carry a test id, so by default its code reaches no test's `.exec`.
@@ -608,7 +604,7 @@ First get the jar — from [Releases](../../releases/latest), or build it:
 
 ```bash
 # Download a specific version (find the version on the Releases page)
-wget https://github.com/testseam/pjacoco/releases/download/v3.0.0/pjacoco-agent-3.0.0.jar
+wget https://github.com/testseam/pjacoco/releases/download/v3.0.1/pjacoco-agent-3.0.1.jar
 # Or grab the latest release with the gh CLI
 gh release download --repo testseam/pjacoco --pattern 'pjacoco-agent-*.jar'
 # Or build it (JDK 17+ to run Gradle; the artifact targets Java 8)
@@ -654,7 +650,7 @@ can reach it can start/stop/flush collection (be especially careful on shared CI
 
 ### Agent options
 
-**Passing options from a build plugin (from the release after v3.0.0).** An option of the table below that the
+**Passing options from a build plugin (from v3.0.1 on).** An option of the table below that the
 plugin settings have no entry of their own for goes into `agentOptions` by name and value. It is appended as
 `,name=value` to the agent of every `attachTo` task and to `pjacoco.agentJvmArg` (for a separate server).
 
