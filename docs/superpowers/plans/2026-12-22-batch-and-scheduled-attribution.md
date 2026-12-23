@@ -353,6 +353,16 @@ public void close()
   (버전이 3.0.0이라 `~/.m2`에 설치하면 Maven Central의 3.0.0을 가린다).
 - 완료 조건: BSA-REQ-023·024·050·051·052의 수용 테스트가 모두 통과하고 기존 스위트가 그대로 통과한다.
 
+### 과제 18: 독푸딩 2차에서 나온 결함 (2026-12-23 추가, 설계 13.8)
+
+새 요구사항은 없다. 둘 다 기존 동작의 결함 수정이고, 재현 테스트를 먼저 쓴다.
+
+- 로깅 설정이 앱을 깨뜨리는 결함: `LoggingConfigForkedE2E`(자식 JVM 재현), `ChannelLoggerTest`,
+  `ProbeInstrumentation.newRuntime`과 `ChannelLogger`.
+- `scripts/install-local.sh`: 버전을 주면 Maven 플러그인의 버전과 에이전트 버전을 함께 맞춘다.
+  `PJACOCO_MAVEN_REPO_LOCAL`로 격리 설치. CI `install-local` 작업이 이 경로를 돌린다.
+- README(한·영) 정정: 설계 13.8 ③.
+
 ## 순서와 의존
 
 ```
@@ -361,7 +371,7 @@ public void close()
                          9 ── 10 ──┘
 ```
 
-과제 14·15·16은 13 뒤에 서로 독립으로 하고, 17로 닫는다(독푸딩에서 나온 추가분).
+과제 14·15·16은 13 뒤에 서로 독립으로 하고, 17로 닫는다(독푸딩에서 나온 추가분). 18은 그 뒤에 하고 같은 회귀로 닫는다.
 
 ## 위험
 

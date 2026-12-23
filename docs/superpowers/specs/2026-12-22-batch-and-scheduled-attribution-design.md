@@ -751,3 +751,79 @@ Maven의 goal은 `PrepareAgentOptionsTest`가 `execute()`를 직접 불러 `pjac
 | 요구사항 (GPT Terra) | 조건부 승인 | 검증 기록의 명령에 플러그인 테스트가 없음 | 반영. 2026-12-23 실행 기록 추가 |
 | | | 병합 CLI가 색인 세그먼트를 읽지 못할 때의 계약이 없음(BSA-REQ-030) | **보류.** 지적은 사실이다(서비스 단위로 빠지고 종료 코드 0). 리포트 시점 병합은 이번 변경의 범위가 아니어서 지금 동작을 요구사항명세에 적고 13.6에 남겼다 |
 
+### 13.8 독푸딩 2차 (2026-12-23)
+
+1차에서 해 보지 않은 구성을 같은 방식(README만 읽은 별도 에이전트 둘)으로 돌렸다. 시나리오와 결과 표는
+요구사항명세 "검증 기록"의 "독푸딩 2차"에 있다. 배치·스케줄 귀속은 Quartz, JUnit 4, Maven 플러그인, 실제 Kafka·
+RabbitMQ 브로커에서 모두 문서대로 동작했다. 거기서 나온 문제와 처리는 다음과 같다.
+
+**① 앱의 로깅 설정이 에이전트가 붙은 앱을 깨뜨림 (기존 결함, v3.0.0도 같음).**
+
+- 증상: Gradle 테스트 태스크의 Spring Boot 앱에 `logging.level.root=WARN`만 더하면 컨텍스트가 뜨지 못한다.
+  `ClassCastException: java.lang.Long cannot be cast to [Z`가 `$jacocoInit`에서 난다. 이번 기능과 무관하다.
+- 원인: 에이전트는 JaCoCo의 `LoggerRuntime`을 쓴다(`ProbeInstrumentation.install`). 계측된 클래스는 처음 쓰일 때
+  `Logger.getLogger("jacoco-runtime").log(Level.INFO, key, args)`로 probe 배열을 받는다. Logback의
+  `LevelChangePropagator`(Spring Boot가 켠다)는 모든 JUL 로거의 레벨을 지우고 루트 레벨을 앱의 루트 레벨로 맞춘다.
+  루트가 WARN이면 INFO 호출이 레벨 검사에서 걸러져 배열이 채워지지 않는다. 에이전트의 예외가 아니라 앱 클래스의
+  초기화 실패이므로 "애플리케이션을 깨뜨리지 않는다"는 원칙을 어긴다.
+- 수정: 런타임을 만들기 전에 `jacoco-runtime`이라는 이름으로 레벨을 고정한 로거(`ProbeInstrumentation.ChannelLogger`:
+  `setLevel` 무시, `isLoggable` 항상 참)를 `LogManager`에 먼저 등록한다. `LoggerRuntime`은 이름으로 로거를 찾으므로
+  이 로거를 쓴다. 같은 이름의 로거가 이미 있으면 바꿀 수 없어 경고만 남긴다.
+- 핸들러는 고정하지 않는다. 처음에는 `LogManager.reset()`에도 대비해 `removeHandler`도 막았는데, JaCoCo의 핸들러는
+  닫힐 때 자신을 다시 등록하므로(reset 대비책이 이미 있다) 핸들러가 두 번 등록돼 한 요청에 두 번 답했다
+  (`[Z cannot be cast to Long`). 재현 테스트의 reset 시나리오가 이것을 잡았다.
+- 검증: `LoggingConfigForkedE2E` 5건(실제 에이전트를 붙인 자식 JVM에서 레벨 초기화, `LogManager.reset()`, 둘 다.
+  수정 전 2건 실패. 로거를 받지 않는 `LogManager`와 기본 `LogManager`의 경고 유무 2건), `ChannelLoggerTest` 3건,
+  JDK 8 툴체인에서 같은 E2E, 그리고 독푸딩에서 실패한 프로젝트를 수정한 에이전트로 다시 돌려 통과. 코드 리뷰어는
+  빌드한 에이전트 jar를 JDK 8·11·17·21에서 따로 돌려 같은 결과를 확인했다.
+- 이 수정이 닿지 않는 `LogManager`(코드 품질 리뷰에서 확인, 모두 수정 전부터 있던 한계):
+  - 밖에서 준 로거를 받지 않는 것(JBoss LogManager, Log4j의 JUL 브리지). 에이전트의 로거를 넣을 수 없어 이전과
+    같다. 이 경우 `LogManager` 이름을 든 경고를 남긴다. Log4j의 JUL 브리지는 JUL 핸들러를 부르지 않으므로 레벨과
+    무관하게 계측된 클래스가 초기화되지 못할 것으로 보인다(소스로만 확인, 실행하지 않음).
+  - 스레드의 컨텍스트 클래스 로더별로 로거를 따로 두는 것(Tomcat JULI의 `ClassLoaderLogManager`). 웹앱 스레드는
+    JaCoCo 핸들러가 없는 새 로거를 받는다. 흉내 낸 `LogManager`로 같은 `ClassCastException`이 재현됐다. 실제
+    독립 실행 Tomcat에서는 돌려 보지 않았다. Spring Boot의 내장 Tomcat은 이 `LogManager`를 쓰지 않는다.
+  JUL을 쓰지 않는 런타임으로 바꾸는 것이 근본 수정이다(아래 "대안").
+- 대안: 초기 설계(`docs/research/m4-mechanism/03-spike-code.md`)는 정식 에이전트가 JaCoCo 에이전트와 같은
+  `ModifiedSystemClassRuntime`을 쓴다고 적었지만 구현은 `LoggerRuntime`으로 남았다. 런타임을 바꾸면 JUL 의존이
+  없어지지만 계측 경로 전체를 다시 검증해야 해서 이번에는 하지 않았다.
+- 모르는 것: 같은 앱이 Maven surefire에서는 실패하지 않았다. 이유는 확인하지 못했다.
+
+**② `install-local.sh <버전>`이 Maven 플러그인을 맞추지 못함 (기존 결함).** 스크립트는 `-Dpjacoco.agent.version`만
+넘겨서, 설치된 플러그인은 `pom.xml`의 버전(3.0.0) 그대로였고 그 POM이 가리키는 에이전트도 3.0.0이었다. 소비자는
+Maven Central의 3.0.0 에이전트를 받아 새 옵션이 `unknown option`으로 무시됐다. 버전을 주면 POM 사본의 플러그인
+버전과 에이전트 버전을 함께 바꿔 그 사본으로 빌드하게 고쳤다. `PJACOCO_MAVEN_REPO_LOCAL`로 `~/.m2`가 아닌
+디렉터리에 설치할 수도 있다. 격리 디렉터리에 설치한 뒤 우회 없이 Maven 플러그인으로 스케줄 캡처가 켜지는 것을
+확인했다.
+
+**③ README가 틀렸거나 빠진 곳.** 모두 고쳤다.
+
+- Quartz: "setter는 잡히지 않는다"는 `QuartzJobBean`에는 맞지 않는다(`execute` 안에서 JobDataMap을 setter로 넣는다).
+  생성자와 잡 팩토리의 주입은 문서대로 잡히지 않는다. Quartz 파일 이름(`quartz-<그룹>.<잡 이름>-…`)과 2.3 확인을 더했다.
+- JUnit 4: `Pjacoco.start(testId, shardId, true)`를 기본 구성(에이전트의 자동 처리)에서 부르면 같은 testId의 재시작으로
+  처리돼 테스트 자신의 커버리지가 빠진다. 구성별로 쓸 방법을 나눠 적었다.
+- 배치: "파티션 키로 나눈다"는 틀렸다. 컨슈머 하나가 여러 파티션을 읽으면 한 번의 poll에 섞여 온다. `mixedBatches`의
+  뜻, `autoRegister`에서 이미 끝난 값도 다시 만들어지는 것, AMQP 구성과 헤더, 확인한 구성 목록을 고쳤다.
+- 그 밖: 경고가 빌드 도구별로 어디에 나오는지, `pjacoco.agentJvmArg` 값을 꺼내는 방법, 빈 테스트의 파일 규칙,
+  v3.0.0 이하의 로깅 문제와 피하는 방법.
+
+**④ 이번 수정분의 리뷰.**
+
+| 리뷰 | 판정 | 지적 | 처리 |
+|---|---|---|---|
+| 코드 (GPT Terra) | 조건부 승인, 코드 결함 없음 | 설치 스크립트의 버전 지정·저장소 지정 경로를 돌리는 자동 테스트가 없음 | 반영. CI `install-local` 작업(임시 저장소에 `0.0.0-ci`로 설치, 설치된 POM 확인, 그 저장소로 Maven 샘플 실행) |
+| 코드 품질 (Claude Opus) | 조건부 승인, 중대 없음 | 로거를 받지 않는 `LogManager`에서 "이미 있다"는 경고가 사실과 다름 | 반영. `LogManager` 이름을 들고 아는 것만 말한다. 자식 JVM 테스트 추가 |
+| | | 컨텍스트 클래스 로더별 `LogManager`에서는 같은 실패가 남음(기존 한계) | 기록만 함(위 ①). 런타임 교체는 따로 정한다 |
+| | | 등록 직후 로거의 강한 참조가 지역 변수뿐임, 스크립트의 저장소 경로가 상대 경로면 저장소 루트 기준이 됨 | 반영 |
+
+**⑤ 고치지 않고 남긴 것.**
+
+- 에이전트의 probe 전달 통로를 JUL에서 떼어 내는 일(`ModifiedSystemClassRuntime`/`InjectedClassRuntime`). 위 ①의 남은
+  한계(JBoss LogManager, Log4j JUL 브리지, Tomcat JULI)를 없애는 수정이다.
+
+- JUnit 4에는 테스트를 표시할 수단이 없다(`PjacocoRule`과 자동 처리 모두). 지금은 `claimScheduled`를 직접 부르거나
+  `scheduleAttribution=all`을 쓴다. 룰이나 애너테이션으로 표시하게 하는 것은 새 공개 API라 따로 정해야 한다.
+- 경로처럼 생긴 테스트 키는 요약의 `unsafeTestKeys`로만 드러나고 경고 줄이 없다.
+- 메시지의 미등록 키 경고 문구가 `request for unregistered testId`다(요청이 아니라 메시지).
+- JUnit 4 자동 처리 테스트의 사이드카 `result`가 통과해도 `unknown`이다.
+
