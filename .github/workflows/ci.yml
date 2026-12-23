@@ -32,6 +32,11 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.jdk }}
           cache: gradle
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Build + test (all modules + agent e2e suites, incl. the OpenTelemetry javaagent E2E)
         run: >
           ./gradlew --no-daemon
@@ -68,10 +73,22 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Run testkit tests on a JDK 8 toolchain
         run: >
           ./gradlew --no-daemon
           :testkit-core:test :testkit-junit4:test :testkit-restassured:test
+          -PtestJavaVersion=8
+      # The agent hands out probe arrays through another JDK mechanism on Java 8 than on 9+ (ProbeRuntimes),
+      # so the real agent has to run on a real Java 8: these suites fork a child JVM with the shaded jar.
+      - name: Run the agent in JDK 8 child JVMs
+        run: >
+          ./gradlew --no-daemon
+          :agent:e2eTest --tests '*LoggingConfigForkedE2E' --tests '*BatchAndScheduleForkedE2E'
           -PtestJavaVersion=8
 
   # AC1 + AC4: the standalone Gradle consumer — a parallel REST Assured suite (JUnit 5) and a JUnit 4
@@ -86,6 +103,11 @@ jobs:
           distribution: temurin
           java-version: "17"
           cache: gradle
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Publish plugin + agent + testkit to mavenLocal
         run: >
           ./gradlew --no-daemon
@@ -123,6 +145,11 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.jdk }}
           cache: gradle
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Publish agent + testkit to mavenLocal
         run: ./gradlew --no-daemon :agent:publishToMavenLocal :testkit-core:publishToMavenLocal
       - name: Install the maven plugin (runs its unit tests)
@@ -150,6 +177,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17", cache: gradle }
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Install everything as 0.0.0-ci into a throwaway repository
         run: PJACOCO_MAVEN_REPO_LOCAL="$RUNNER_TEMP/m2" ./scripts/install-local.sh 0.0.0-ci
       - name: Assert the installed Maven plugin carries that version and names that agent
@@ -175,6 +207,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17", cache: gradle }
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Build agent + testkits, then run Boot 3 E2E (standalone JDK-17 build)
         run: |
           ./gradlew --no-daemon :agent:shadowJar :testkit-core:jar :testkit-restassured:jar

@@ -1,0 +1,10 @@
+<settings>
+  <!-- CI only: see central-mirror.init.gradle.kts. Artifacts installed into the local repository still win. -->
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>
