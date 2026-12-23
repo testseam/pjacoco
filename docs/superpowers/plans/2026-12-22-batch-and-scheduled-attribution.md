@@ -311,6 +311,35 @@ public void close()
   내려받아야 해서 이 환경에서 되면 함께 돌린다).
 - 실패하면 출력과 함께 보고하고, 원인을 고친 뒤 다시 돌린다.
 
+### 과제 14: 플러그인의 `agentOptions` (2026-12-23 추가, 설계 13.2)
+
+**REQ-IDs:** BSA-REQ-050, BSA-REQ-051, BSA-REQ-052
+
+- 테스트 먼저: `PjacocoAgentOptionsFunctionalTest`(실제 소비자 빌드 3건), `PjacocoArgsTest`·`PjacocoPluginTest`
+  추가분, `maven-plugin`의 `PrepareAgentOptionsTest`(이 모듈의 첫 단위 테스트라 `pom.xml`에 JUnit과 surefire를 넣는다).
+- `gradle-plugin`: `PjacocoGradleExtension.getAgentOptions()`(`MapProperty<String, String>`),
+  `PjacocoArgs.javaagent(…, Map)`의 덧붙이기와 검증, `PjacocoPlugin.agentJvmArg(…)`가 잘못된 옵션을
+  `InvalidUserDataException`으로 바꾼다.
+- `maven-plugin`: `PrepareAgentMojo`의 `agentOptions` 파라미터, `options(…)`를 static으로 빼고 같은 검증을 둔다.
+- `samples/maven-sample/pom.xml`에 `<agentOptions><commitSha>…`, `ci.yml`의 `maven-sample` 작업에 확인 단계를
+  넣고 플러그인 설치에서 `-DskipTests`를 뺀다.
+
+### 과제 15: 캡처가 꺼진 에이전트의 표시 경고 (2026-12-23 추가, 설계 13.3)
+
+**REQ-IDs:** BSA-REQ-023
+
+- 테스트 먼저: `ScheduledClaimWithoutCaptureTest` 3건, `BatchAndScheduleForkedE2E#aClaimWithoutCaptureIsWarnedOnce`와
+  기존 `#scheduledRunsAndBatchesAreAttributed`에 "경고 없음" 단언.
+- `TestStoreRegistry.claimScheduled`: 귀속이 연결되지 않았으면 JVM당 한 번 경고한다.
+
+### 과제 16: README (2026-12-23 추가, 설계 13.4)
+
+외부 동작을 바꾸지 않는 문서 작업이라 새 요구사항은 없다.
+
+- 한·영 공통: 메시지 리스너 절, 버전 표시, `agentOptions` 사용법, 별도 서버 구성 안내 정정, 숫자의 단위와 파일
+  설명, CI 설명, 설계 문서 목록.
+- 영문: 트레이서 절과 옵션 7개를 한글판에 맞춘다.
+
 ## 순서와 의존
 
 ```
@@ -318,6 +347,8 @@ public void close()
        └─ 5 ── 6 ── 7 ── 8 ────────┼─ 11 ── 12 ── 13
                          9 ── 10 ──┘
 ```
+
+과제 14·15·16은 13 뒤에 서로 독립으로 한다(독푸딩에서 나온 추가분).
 
 ## 위험
 

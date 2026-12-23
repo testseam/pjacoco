@@ -143,9 +143,18 @@ class OwnerBlackBoxIT {
 }
 ```
 
-> 별도 프로세스 서버라면 `attachTo`는 테스트 태스크에 두고(테스트킷이 control-url 을 받음), 서버 기동
-> 명령에는 노출된 `pjacoco.agentJvmArg` 프로퍼티를 한 줄 추가하면 됩니다. JUnit 4는
-> `dev.testseam.pjacoco:pjacoco-testkit-junit4`의 `@Rule PjacocoRule`을 쓰세요.
+> 위 예시는 서버가 테스트 JVM 안에서 뜨는 경우입니다. **서버가 별도 프로세스라면 에이전트는 서버에만
+> 연결합니다.** 서버 기동 명령에 `pjacoco.agentJvmArg` 값을 추가하고, 테스트 태스크는 `attachTo`에 넣지 않고
+> 제어 주소만 전달합니다.
+>
+> ```kotlin
+> tasks.named<Test>("integrationTest") { jvmArgs(pjacoco.controlUrlArg.get()) }   // -Dpjacoco.control-url=…
+> ```
+>
+> 테스트 태스크까지 `attachTo`에 넣으면 테스트 JVM에도 에이전트가 연결되어 서버와 같은 포트·같은 출력
+> 디렉터리를 씁니다. 이때 테스트 JVM이 같은 이름의 `<testId>.exec`를 써서 서버가 쓴 파일을 대체할 수 있습니다.
+>
+> JUnit 4는 `dev.testseam.pjacoco:pjacoco-testkit-junit4`의 `@Rule PjacocoRule`을 쓰세요.
 
 **Maven** (`pom.xml`): `prepare-agent`가 `pjacoco.argLine`을 세팅하고 surefire가 이를 참조합니다.
 
@@ -247,13 +256,13 @@ per-test `.exec` 들과 함께, JVM 종료 시 **전체 실행을 합친 `aggreg
 
 트레이서(OpenTelemetry javaagent 또는 Brave/Spring Cloud Sleuth)가 부착된 서비스에서는, pjacoco가 트레이서의 scope 수명주기에 훅을 걸어 **현재 스레드의 valid traceId를 coverage key**로 사용합니다. 요청 스레드뿐 아니라 트레이서가 trace context를 전달하는 모든 스레드(`@Async`, executor, `@TransactionalEventListener` 등)의 커버리지가 동일 key store에 귀속됩니다 — 이것이 현행 baggage 경로에서 커버하지 못하던 **인-프로세스 async 귀속 갭의 해소**입니다.
 
-**범위 (C1 — 단일 서비스):** 한 JVM 안에서 요청 스레드 + 동일 JVM 내 async 핸드오프까지 커버합니다. 서비스 간 분산 귀속(Kafka/HTTP를 건너는 다른 JVM의 커버리지를 동일 testId로 병합)은 미래 단계(C3)입니다.
+**범위 (C1 — 단일 서비스):** 한 JVM 안에서 요청 스레드 + 동일 JVM 내 async 핸드오프까지 커버합니다. 서비스 간 분산 귀속(Kafka/HTTP를 건너는 다른 JVM의 커버리지를 동일 testId로 병합)은 아래 [서비스 간 분산 병합 (C3)](#서비스-간-분산-병합-c3)에서 다룹니다.
 
-**coverage key = raw traceId.** 현 단계에서 key는 트레이서의 traceId 문자열이며, `testId` 표시명과의 매핑은 다음 단계(C2)에서 추가됩니다. 트레이서가 없거나 현재 스레드에 valid trace context가 없으면 기존 baggage `test.id` / JUnit 자동 처리 경로로 폴백하며 동작은 현행과 동일합니다. **트레이서 런타임 하드 의존 없음** — 트레이서 라이브러리가 없는 환경에서도 에이전트는 정상 로드되고 기존 경로로 운용됩니다.
+**coverage key = raw traceId.** key는 트레이서의 traceId 문자열이며, `testId` 표시명과의 매핑은 아래 [traceId → testId 매핑 등록 (C2)](#traceid--testid-매핑-등록-c2)으로 등록합니다. 트레이서가 없거나 현재 스레드에 valid trace context가 없으면 기존 baggage `test.id` / JUnit 자동 처리 경로로 폴백하며 동작은 현행과 동일합니다. **트레이서 런타임 하드 의존 없음** — 트레이서 라이브러리가 없는 환경에서도 에이전트는 정상 로드되고 기존 경로로 운용됩니다.
 
 ### trace-store 생명주기 (장기 실행 서비스)
 
-상시 가동 서비스에서는 JVM을 종료할 수 없으므로, `traceKeyAutoCreate=true` 시 **idle reaper**가 자동 활성화됩니다. reaper는 백그라운드에서 `traceReaperIntervalMillis`(기본 10s) 주기로 동작하며, `traceIdleFlushMillis`(기본 30s) 동안 업데이트가 없는 traceId store를 `<traceId>.exec`로 flush한 뒤 메모리에서 evict합니다 — JVM 종료 없이 수집 가능 상태가 됩니다. flush 직후 도착하는 늦은 비동기 쓰기는 `traceLateWriteGraceMillis`(기본 10s) 동안 store가 유지되어 재flush됩니다. evict된 뒤 같은 키로 커버리지가 다시 들어오면(긴 비동기 체인, 재시도) 새 store는 이전 키를 **이어받아** 기존 `<traceId>.exec`에 probe를 OR 병합합니다(덮어쓰지 않음; 사이드카 `generation`이 1 이상). 이전 generation 기록은 JVM 안에서 최근 100,000개 키까지 유지됩니다. 제어 평면 `start`로 다시 시작한 테스트(재시도)는 지금처럼 새 실행으로 보고 덮어씁니다. store 수가 `maxStores`에 근접하면 idle store가 in-flight(최근 활동) store보다 먼저 evict되며(`inFlightGuardMillis` 옵션으로 보호 강도 조정), 불가피한 in-flight eviction은 `evictedInFlightTraces` metrics 카운터로 관측할 수 있습니다.
+상시 가동 서비스에서는 JVM을 종료할 수 없으므로, `traceKeyAutoCreate=true` 시 **idle reaper**가 자동 활성화됩니다. reaper는 백그라운드에서 `traceReaperIntervalMillis`(기본 10s) 주기로 동작하며, `traceIdleFlushMillis`(기본 30s) 동안 업데이트가 없는 traceId store를 `<traceId>.exec`로 flush한 뒤 메모리에서 evict합니다 — JVM 종료 없이 수집 가능 상태가 됩니다. flush 직후 도착하는 늦은 비동기 쓰기는 `traceLateWriteGraceMillis`(기본 10s) 동안 store가 유지되어 재flush됩니다. evict된 뒤 같은 키로 커버리지가 다시 들어오면(긴 비동기 체인, 재시도) 새 store는 이전 키를 **이어받아** 기존 `<traceId>.exec`에 probe를 OR 병합합니다(덮어쓰지 않음; 사이드카 `generation`이 1 이상). 이전 generation 기록은 JVM 안에서 최근 100,000개 키까지 유지됩니다. 제어 평면 `start`로 다시 시작한 테스트(재시도)는 지금처럼 새 실행으로 보고 덮어씁니다. store 수가 `maxstores`(에이전트 옵션, 기본 1000)에 근접하면 idle store가 in-flight(최근 활동) store보다 먼저 evict되며(`inFlightGuardMillis` 옵션으로 보호 강도 조정), 불가피한 in-flight eviction은 `evictedInFlightTraces` metrics 카운터로 관측할 수 있습니다.
 
 ### 활성화 방법
 
@@ -362,7 +371,54 @@ java -cp <pjacoco-agent.jar> io.pjacoco.agent.output.TraceMergeMain \
   - **OpenTelemetry** — [`agent/e2e/tainted-spring-distributed-coverage.sh`](agent/e2e/tainted-spring-distributed-coverage.sh): tainted-spring(diary→Kafka `diary.created`→mindgraph `DiaryCreatedConsumer`, 별도 JVM). OTel javaagent 2.11.0 + pjacoco 이중 주입, W3C `traceparent` 전파. downstream mindgraph(Kafka consumer) 커버리지가 동일 testId로 귀속(842B/1072B).
   - 두 스크립트는 `assumeTrue`(Docker + 환경 경로) 게이트의 JUnit `{LegacyTram,TaintedSpring}DistributedE2E`로도 실행되며, 환경 부재 시 skip됩니다.
 
+## 메시지 리스너의 테스트별 귀속 (배치 포함)
+
+메시지 컨슈머가 실행한 코드는 HTTP 요청처럼 `baggage` 헤더로 귀속되지 않습니다. 에이전트 옵션
+`testKeyHeader`로 헤더 이름을 정하면, 에이전트가 메시지의 그 헤더 값을 testId로 읽어 리스너 호출 동안
+그 테스트에 기록합니다. 지원하는 리스너 종류는 [에이전트 옵션](#에이전트-옵션)의 `testKeyHeader` 행에 있습니다.
+
+```bash
+java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.example.*,testKeyHeader=x-test-id \
+     -jar your-app.jar
+```
+
+메시지를 보내는 쪽이 같은 이름의 헤더에 testId를 넣습니다. testId는 `start`한 값과 같아야 합니다(테스트킷을
+쓰면 `io.pjacoco.testkit.Pjacoco.currentTestId()`).
+
+```java
+ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, value);
+record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // Kafka 헤더 값은 UTF-8 바이트
+```
+
+JMS는 문자열 프로퍼티, AMQP는 메시지 헤더에서 같은 이름으로 읽습니다. 빌드 플러그인으로 에이전트를 연결했다면
+`agentOptions`로 줍니다(Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`, Maven
+`<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
+
+**배치 리스너** (Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`; v3.0.0 다음 릴리스부터)는
+한 번의 호출이 여러 레코드를 처리하므로, 배치 안의 헤더 값으로 귀속을 정합니다.
+
+| 배치 안의 헤더 값 | 귀속 |
+|---|---|
+| 모두 같은 테스트 | 그 테스트. 헤더가 없는 레코드의 처리분도 그 테스트에 붙는다 |
+| 둘 이상의 테스트가 섞임 | 그중 진행 중인(`start`됐고 아직 `stop`되지 않은) 테스트 모두에 호출 전체를 함께 귀속한다. 받은 테스트마다 사이드카의 `sharedBatches`가 1 오른다. 이미 끝났거나 `start`되지 않은 테스트는 받지 않는다 |
+| 어느 레코드에도 헤더가 없음 | 아무것도 바꾸지 않는다 |
+| 진행 중인 테스트가 하나도 없음 | 어느 테스트에도 귀속하지 않는다 |
+| 경로처럼 생긴 값(`/`·`\`·`..` 등)이 하나라도 있음 | 호출 전체를 어느 테스트에도 귀속하지 않는다 |
+
+- 사이드카에 `sharedBatches`가 있으면 그 테스트의 `.exec`에는 같은 배치에 있던 다른 테스트의 레코드 처리분이
+  함께 들어 있습니다. 값이 섞인 배치였다면 받은 테스트가 하나뿐이어도 오릅니다.
+- 섞인 배치의 수는 JVM 종료 시 로그의 `[pjacoco] summary:` 줄에 `mixedBatches`로 나옵니다.
+- `autoRegister=true`에서는 `start`되지 않은 값도 테스트로 만들어져 함께 받습니다.
+- 테스트별로 정확히 나누려면 배치에 한 테스트의 레코드만 들어가게 하세요(예: 테스트마다 다른 토픽이나 파티션 키).
+- Spring Kafka 3.2의 `@KafkaListener` 배치 리스너(`List<ConsumerRecord>`)를 내장 브로커(EmbeddedKafka)에 연결해
+  위 표의 첫 두 행과, 끝난 테스트·`start`되지 않은 테스트·헤더 없는 레코드가 섞인 경우를 확인했습니다.
+
 ## 스케줄 실행의 테스트별 귀속
+
+> **버전.** 이 절의 기능은 v3.0.0에 없습니다. v3.0.0 에이전트는 `scheduleCapture`를 `unknown option` 경고와
+> 함께 무시합니다. v3.0.0 다음 릴리스부터 들어가며, 그 전에는 소스에서 빌드한 에이전트와 테스트킷이
+> 필요합니다. 로컬 저장소에 설치할 때는 `./scripts/install-local.sh 3.0.1-SNAPSHOT`처럼 다른 버전 이름을
+> 지정하세요. 버전을 주지 않으면 3.0.0으로 설치되어 Maven Central의 3.0.0과 구별되지 않습니다.
 
 스케줄러가 시계로 시작한 실행(Spring `@Scheduled`, Quartz `Job`)에는 테스트 식별 값을 실어 올 헤더도
 부모 trace도 없습니다. 그래서 기본 동작에서는 그 코드가 어느 테스트의 `.exec`에도 들어가지 않습니다.
@@ -378,7 +434,7 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
 받습니다. 표시하지 않은 테스트는 지금과 똑같습니다.
 
 ```java
-@CoversScheduled                       // testkit-junit5. 클래스에 붙이면 그 클래스의 모든 테스트(@Nested, 하위 클래스 포함)
+@CoversScheduled                       // io.pjacoco.testkit.junit5.CoversScheduled. 클래스에 붙이면 그 클래스의 모든 테스트(@Nested, 하위 클래스 포함)
 @Test
 void 만료된_주문은_야간_잡이_취소한다() {
     createExpiredOrder();
@@ -387,27 +443,61 @@ void 만료된_주문은_야간_잡이_취소한다() {
 ```
 
 테스트킷 없이 쓰는 경우에는 `POST /__coverage__/test/start?testId=…&scheduled=true`(블랙박스) 또는
-`CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다. JUnit 4에는 표시용
-애너테이션이 없습니다. 테스트킷 코어의 `Pjacoco.start(testId, shardId, true)`를 직접 부르거나
-`scheduleAttribution=all`을 씁니다.
+`io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다.
+`scheduled` 값은 `true`만 인식합니다. JUnit 4에는 표시용 애너테이션이 없습니다. 테스트킷 코어의
+`io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)`를 직접 부르거나 `scheduleAttribution=all`을 씁니다.
+
+에이전트에 `scheduleCapture=true`가 없으면 위 표시는 아무 일도 하지 않습니다. 이때 에이전트가 도는 JVM의
+로그에 `[pjacoco][WARN] … scheduleCapture=true …` 경고가 한 번 나옵니다(별도 서버 구성이면 서버 로그). 표시한
+테스트의 사이드카에 `scheduledRuns`가 없다면 이 경고부터 확인하세요.
+
+**빌드 플러그인으로 에이전트를 연결하는 경우.** 플러그인 설정에 항목이 따로 없는 에이전트 옵션
+(`scheduleCapture`·`scheduleAttribution`·`testKeyHeader` 등)은 `agentOptions`에 이름으로 넣습니다. 자세한 규칙은
+[에이전트 옵션](#에이전트-옵션)에 있습니다.
+
+```kotlin
+pjacoco {
+    includes.set(listOf("com.example.*"))
+    attachTo.set(listOf("test"))
+    agentOptions.put("scheduleCapture", "true")
+}
+```
+
+```xml
+<plugin>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId>
+  <configuration>
+    <agentOptions>
+      <scheduleCapture>true</scheduleCapture>
+    </agentOptions>
+  </configuration>
+</plugin>
+```
 
 **남는 파일.** 스케줄 실행은 같은 일을 반복하므로 실행마다가 아니라 **커버리지 모양마다** exec 하나를
 씁니다(예: "할 일 없음" 틱과 "일한" 틱). 언제 어느 모양이 실행됐는지는 색인에 남습니다.
 
 ```
 coverage/_scheduled/
-  com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <잡>-<모양>.exec
-  runs-<pid>-<nonce>-000000.tsv                                   # 시작<TAB>끝<TAB>exec 이름
+  com.example.OrderJob#cancelExpired-1f3a9c0e-40a159249e5a.exec   # <잡 이름>-<이름 해시>-<모양 해시>.exec
+  runs-<pid>-<nonce>-000000.tsv                                   # 시작<TAB>끝<TAB>exec 이름 (시각은 epoch 밀리초)
   overflow-<pid>-<nonce>.exec                                     # 모양이 JVM당 1,024개를 넘었을 때만
 ```
 
+색인의 한 줄은 실행 한 번이 아니라 **구간** 하나입니다. 같은 모양의 실행이 `scheduleCoalesceGapMillis` 이내로
+이어지면 한 구간으로 잇고, 구간이 길어지면 시작이 같고 끝이 늘어난 줄이 덧붙습니다.
+
 모양이 JVM당 1,024개를 넘으면 새 모양은 따로 쓰지 않고 `overflow-…exec` 하나에 합칩니다. 그 뒤의 실행을
-받는 테스트는 실제보다 넓은 커버리지를 받을 수 있고, 요약의 `scheduledShapeOverflow`가 올라갑니다.
+받는 테스트는 실제보다 넓은 커버리지를 받을 수 있고, JVM 종료 시 로그의 `[pjacoco] summary:` 줄에서
+`scheduledShapeOverflow`가 올라갑니다.
 
 **합쳐지는 시점.**
 
 - **제어 평면 / 인-프로세스** (에이전트가 테스트의 시작·끝을 아는 경우): 테스트가 stop될 때 에이전트가
-  바로 합칩니다. 사이드카의 `scheduledRuns`·`scheduledShapes`로 확인합니다.
+  바로 합칩니다. 사이드카의 `scheduledRuns`(테스트 구간과 겹친 색인 구간 수)·`scheduledShapes`(그 모양 수)로
+  확인합니다. 종료 로그 요약 줄의 `scheduledRuns`는 단위가 달라 실행 횟수이고, `scheduledRunsMerged`는
+  테스트들에 합친 구간 수의 합입니다. 겹친 실행이 없고 테스트 자신의 커버리지도 없으면 `.exec`와 사이드카는
+  만들어지지 않습니다.
 - **trace 모드 / 여러 서비스** (에이전트가 테스트 경계를 모르는 경우): 테스트킷이 테스트의 시간 구간을
   남기고(`-Dpjacoco.test-windows=<디렉터리>`), 병합 CLI가 리포트 시점에 합칩니다.
 
@@ -417,6 +507,10 @@ coverage/_scheduled/
        --test-windows /shared/windows          # 줄마다 시작<TAB>끝<TAB>testId
        # --schedule-slack-ms 200               # 러너와 서비스의 시계가 다르면 구간을 넓힌다
   ```
+
+  `pjacoco.test-windows`는 테스트 JVM의 시스템 프로퍼티입니다. 테스트킷은 스케줄을 받겠다고 표시한 테스트만
+  그 디렉터리의 `windows-<pid>-<nonce>.tsv`에 기록합니다(시각은 epoch 밀리초). 병합 CLI는 파일에 있는 구간을
+  모두 합치므로, 리포트 시점 병합에는 `scheduleAttribution`이 적용되지 않습니다.
 
 **알아 둘 한계.**
 
@@ -498,6 +592,23 @@ testId의 stop은 text/binary 모두 **404**(≤1.4.0의 text 경로는 거짓 `
 
 ### 에이전트 옵션
 
+**빌드 플러그인에서 옵션 주기 (v3.0.0 다음 릴리스부터).** 아래 표의 옵션 중 플러그인 설정에 항목이 따로 없는 것은
+`agentOptions`에 이름과 값으로 넣습니다. `attachTo` 태스크에 연결되는 에이전트와 `pjacoco.agentJvmArg`(별도
+서버용) 양쪽에 `,이름=값`으로 붙습니다.
+
+```kotlin
+pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                               // Gradle
+```
+
+```xml
+<configuration><agentOptions><traceKeyAutoCreate>true</traceKeyAutoCreate></agentOptions></configuration>   <!-- Maven -->
+```
+
+- 플러그인이 직접 다루는 옵션(`destfile`/`destdir`, `port`, `includes`, `excludes`, `aggregate`, `aggregateFile`,
+  `junit4Auto`)은 `agentOptions`에 넣을 수 없습니다. 각자의 설정을 쓰세요. 넣으면 빌드가 실패합니다.
+- 값이 비었거나 쉼표·공백·따옴표를 포함해도 빌드가 실패합니다.
+- 에이전트가 모르는 이름은 플러그인이 막지 않고, 에이전트가 `unknown option` 경고와 함께 무시합니다.
+
 | 옵션 | 의미 | 기본 |
 |---|---|---|
 | `destdir` / `destfile` | 출력 **디렉터리**(per-test 파일 다수). 값이 단일 파일이 아니라 디렉터리이므로 `destdir`가 더 명확한 별칭이다(둘 다 지정 시 `destdir` 우선; vanilla jacoco의 단일파일 `destfile`과 혼동 방지). | `coverage` |
@@ -518,7 +629,7 @@ testId의 stop은 text/binary 모두 **404**(≤1.4.0의 text 경로는 거짓 `
 | `incompleteAttributionThreshold` | 드롭 비율(`droppedProbes/(dropped+recorded)`)이 이 값을 **초과할 때만** 사이드카에 `incompleteAttribution`을 표기. 단일 active 테스트에 섞인 배경-스레드 미세 노이즈의 오표기를 억제(예 `0.05`). 기본 `0.0`=드롭 있으면 표기(현행). `droppedProbes`/`recordedProbes`는 임계와 무관하게 항상 노출. | `0.0` |
 | `excludeGenerated` | Spring CGLIB(`$$SpringCGLIB$$`, `$$EnhancerBySpringCGLIB$$`, `$$FastClassBySpringCGLIB$$`, `$$EnhancerByCGLIB$$`)·Hibernate(`$HibernateProxy$`) 생성 프록시를 계측에서 제외. 사용자 `excludes`와 **합쳐서** 적용되며(`excludes=a*` → `a*:<생성 프록시 패턴>`), 원래 클래스는 그대로 계측된다. 리포트에서 매칭되지 않는 classId를 없애려는 목적. `false`면 이전 동작. | `true` |
 | `unattributedExec` | 어떤 테스트에도 귀속되지 않은 probe를 카운터만 남기지 않고 진단용 exec로 저장: `_startup`(테스트 store가 생기기 전), `_unattributed`(테스트 사이, active 0개), `_ambiguous`(active 2개 이상), `_single-active`(active 1개지만 스레드 컨텍스트 없음 — 해당 테스트의 `droppedProbes`에는 계속 집계). 종료 시 `_diagnostics/<이름>-<pid>-<nonce>.exec`로 작성(같은 이름의 testId exec를 덮어쓰지 않고, 컨테이너마다 PID가 1이어도 JVM별 랜덤 nonce로 구분되어 같은 볼륨을 공유해도 충돌하지 않음). per-test exec들과 합치면 전체 실행 집계와 같다. | `false` |
-| `testKeyHeader` | 지정한 헤더 값을 testId로 사용(trace id보다 우선). HTTP 요청 헤더, 그리고 메시지 컨슈머(JMS `MessageListener`(javax/jakarta), Spring JMS `SessionAwareMessageListener`, Spring Kafka 레코드·배치 리스너, Spring AMQP `MessageListener`/`ChannelAwareMessageListener`와 그 배치 리스너)의 메시지 헤더(Kafka 헤더·JMS 프로퍼티·AMQP 헤더)에서 읽는다. 리스너 호출 동안 컨텍스트를 고정(트레이서 scope가 덮어쓰지 못함)하고 끝나면 이전 컨텍스트로 되돌린다. 키는 일반 레지스트리 규칙을 따른다(strict면 `start`된 testId만, `autoRegister=true`면 자동 생성). 헤더가 있는데 거부된 경우(미등록, 또는 `/`·`\`·`..`·제어문자 포함·UTF-8 200바이트 초과)에는 trace id로 넘어가지 않고 그 요청/메시지를 어떤 테스트에도 귀속하지 않는다. 경로처럼 생긴 키는 `autoRegister`와 무관하게 거부되고 `unsafeTestKeys` 메트릭으로 집계된다. **배치 리스너**(Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`)는 레코드들의 헤더로 정한다: 헤더가 모두 같은 테스트면 그 테스트로, 서로 다른 테스트가 섞여 있으면 등록된 테스트 모두에 함께 귀속하고 사이드카에 `sharedBatches`로 표시한다(이미 끝난 테스트의 레코드 처리분도 함께 붙는다). 경로처럼 생긴 키가 하나라도 있으면 그 호출 전체를 어떤 테스트에도 귀속하지 않는다. | — (끔) |
+| `testKeyHeader` | 지정한 헤더 값을 testId로 사용(trace id보다 우선). HTTP 요청 헤더, 그리고 메시지 컨슈머(JMS `MessageListener`(javax/jakarta), Spring JMS `SessionAwareMessageListener`, Spring Kafka 레코드·배치 리스너, Spring AMQP `MessageListener`/`ChannelAwareMessageListener`와 그 배치 리스너)의 메시지 헤더(Kafka 헤더·JMS 프로퍼티·AMQP 헤더)에서 읽는다. 리스너 호출 동안 컨텍스트를 고정(트레이서 scope가 덮어쓰지 못함)하고 끝나면 이전 컨텍스트로 되돌린다. 키는 일반 레지스트리 규칙을 따른다(strict면 `start`된 testId만, `autoRegister=true`면 자동 생성). 헤더가 있는데 거부된 경우(미등록, 또는 `/`·`\`·`..`·제어문자 포함·UTF-8 200바이트 초과)에는 trace id로 넘어가지 않고 그 요청/메시지를 어떤 테스트에도 귀속하지 않는다. 경로처럼 생긴 키는 `autoRegister`와 무관하게 거부되고 `unsafeTestKeys` 메트릭으로 집계된다. **배치 리스너**(Kafka `List<ConsumerRecord>`/`ConsumerRecords`, AMQP `onMessageBatch`)는 레코드들의 헤더로 정한다: 헤더가 모두 같은 테스트면 그 테스트로, 서로 다른 테스트가 섞여 있으면 등록된 테스트 모두에 함께 귀속하고 사이드카에 `sharedBatches`로 표시한다(이미 끝난 테스트의 레코드와 헤더 없는 레코드의 처리분은 진행 중인 테스트에 함께 붙는다). [메시지 리스너의 테스트별 귀속](#메시지-리스너의-테스트별-귀속-배치-포함) 참고. 경로처럼 생긴 키가 하나라도 있으면 그 호출 전체를 어떤 테스트에도 귀속하지 않는다. | — (끔) |
 | `scheduleCapture` | 스케줄 실행(Spring `@Scheduled`, Quartz `Job`)마다 전용 store에 기록해 `_scheduled/` 아래에 남기고, 테스트 시간 구간과 겹치는 실행의 커버리지를 그 테스트에 합친다. [스케줄 실행의 테스트별 귀속](#스케줄-실행의-테스트별-귀속) 참고. | `false` |
 | `scheduleAttribution` | `optin`: 스스로 표시한 테스트(`@CoversScheduled`, `start?scheduled=true`)만 스케줄 커버리지를 받는다. `all`: 명시적으로 stop된 모든 테스트가 받는다(누락은 없지만 짧은 주기 잡의 빈 틱이 모든 테스트에 붙는다). | `optin` |
 | `scheduleCoalesceGapMillis` | 같은 잡이 같은 커버리지로 반복 실행될 때, 이 간격(ms) 이내로 붙은 실행을 색인의 한 구간으로 잇는다. | `1000` |
@@ -532,7 +643,7 @@ coverage/
   T1.json        # 사이드카: testId·result·classCount·retryCount·shardId·status·durationMs · droppedProbes/recordedProbes/incompleteAttribution(손실 시)
                  #   · flushCount·generation·keySource(control/header/otel/brave/baggage…)·firstProbeAtMillis·lastProbeAtMillis …
                  #   같은 testId가 다시 flush되면(generation>0) exec는 기존 파일과 OR 병합되고 사이드카의 classCount·recordedProbes는 병합된 exec 기준
-                 #   · sharedBatches(여러 테스트가 섞인 배치를 나눠 받은 횟수)·scheduledRuns·scheduledShapes·scheduledRunsTruncated(스케줄 실행을 합친 경우)
+                 #   · sharedBatches(헤더 값이 둘 이상 섞인 배치를 받은 횟수)·scheduledRuns·scheduledShapes·scheduledRunsTruncated(스케줄 실행을 합친 경우)
   _diagnostics/_startup-<pid>-<nonce>.exec … # unattributedExec=true일 때만: 귀속되지 않은 probe의 진단용 exec
   _scheduled/<잡>-<모양>.exec           # scheduleCapture=true일 때만: 스케줄 실행의 커버리지(모양당 파일 하나)
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # 그 모양이 언제 실행됐는지: 시작<TAB>끝<TAB>exec 이름
@@ -586,19 +697,21 @@ CI(`ci.yml`)가 PR·main에서 아래를 실행합니다.
 |---|---|
 | **단위** (`test`) | 컴포넌트별 in-process 테스트 |
 | **인-프로세스 통합** (`integrationTest`) | `GoldenEquivalenceIT`(vanilla byte-동일), `ProbeRoutingIT` |
-| **E2E** (`e2eTest`) | 실제 `-javaagent` + 내장 Jetty + HTTP 블랙박스로 스펙 인수(격리·사이드카·manifest·엄격·untagged·재시도·동시성) |
+| **E2E** (`e2eTest`) | 실제 `-javaagent` + 내장 Jetty + HTTP 블랙박스로 스펙 인수(격리·사이드카·manifest·엄격·untagged·재시도·동시성). 배치 리스너·스케줄 실행 귀속은 `BatchAndScheduleForkedE2E` |
+| **OpenTelemetry E2E** (`otelWeaveE2e`) | 실제 OpenTelemetry javaagent(기본 2.11.0, `-PotelAgentVersion=`으로 변경)와 pjacoco를 함께 붙인 JVM에서 trace 귀속과 스케줄 실행 기록을 확인. javaagent jar는 빌드가 Maven Central에서 받는다 |
 | **뮤테이션** (`scripts/mutation-e2e.sh`) | 에이전트 SUT에 9종 mutant 주입 → e2e KILLED/SURVIVED 측정 |
 | **버전 카나리** (`jacoco-canary.yml`) | jacoco **0.8.11/0.8.12/0.8.13** 매트릭스로 후킹 호환성 |
 | **커버리지** | `jacocoTestReport`로 에이전트 self-coverage 측정 + CI 요약·아티팩트 |
 
-CI는 **JDK 11/17/21 매트릭스**로 에이전트 전체 스위트(+ `-PcondyRelease`로 Condy 경로)를 돌리고, 별도 잡에서
-JDK 8 testkit 호환·`samples/gradle-sample`(REST Assured 병렬 + JUnit 4)·`samples/maven-sample`을
-검증합니다. testkit·플러그인 모듈은 각자 단위/기능 테스트를 가집니다.
+CI는 **JDK 11/17/21 매트릭스**로 에이전트 전체 스위트(+ `-PcondyRelease`로 Condy 경로, OpenTelemetry E2E 포함)를
+돌리고, 별도 잡에서 JDK 8 testkit 호환·`samples/gradle-sample`(REST Assured 병렬 + JUnit 4)·`samples/maven-sample`·
+Spring Boot 3 + Micrometer 앱(`e2e-mm-boot3`)을 검증합니다. testkit·플러그인 모듈은 각자 단위/기능 테스트를 가집니다.
 
 ```bash
 # 에이전트 전체 스위트 (멀티모듈: 태스크에 :agent: 접두)
 JAVA_HOME=<jdk17+> ./gradlew :agent:test :agent:integrationTest :agent:e2eTest \
-                              :agent:e2eJakartaTest :agent:e2eCondyTest :agent:jacocoTestReport
+                              :agent:e2eJakartaTest :agent:e2eCondyTest :agent:otelWeaveE2e \
+                              :agent:jacocoTestReport
 JAVA_HOME=<jdk17+> ./gradlew test            # 전 모듈 단위/기능 테스트 (testkit·플러그인 포함)
 JAVA_HOME=<jdk17+> ./gradlew -p samples/gradle-sample test   # 플러그인+testkit 엔드투엔드 샘플
 JAVA_HOME=<jdk17+> scripts/mutation-e2e.sh   # 뮤테이션 캠페인
@@ -625,6 +738,8 @@ docs/                   # 설계 스펙 · 배포 가이드 · 리서치 보고�
 
 ## 설계 문서
 
+- 배치 리스너·스케줄 실행 귀속 설계 스펙: [`docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md`](docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md)
+- 배치 리스너·스케줄 실행 귀속 요구사항명세(요구사항별 검증 테스트): [`docs/superpowers/requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md`](docs/superpowers/requirements/2026-12-22-batch-and-scheduled-attribution-requirements.md)
 - 트레이서 trace context 소비 설계 스펙: [`docs/superpowers/specs/2026-06-19-trace-context-per-test-coverage-design.md`](docs/superpowers/specs/2026-06-19-trace-context-per-test-coverage-design.md)
 - 트레이서 trace context 소비 요구사항명세: [`docs/superpowers/requirements/2026-06-19-trace-context-per-test-coverage-requirements.md`](docs/superpowers/requirements/2026-06-19-trace-context-per-test-coverage-requirements.md)
 - C1 구현 계획: [`docs/superpowers/plans/2026-06-19-trace-context-per-test-coverage-c1.md`](docs/superpowers/plans/2026-06-19-trace-context-per-test-coverage-c1.md)
@@ -662,7 +777,7 @@ docs/                   # 설계 스펙 · 배포 가이드 · 리서치 보고�
   서블릿 활성화가 종료 시 해당 테스트의 per-test 컨텍스트를 지워 그 이후 부분은 귀속되지 않습니다 —
   그런 스위트는 `junit4Auto=false` 로 두거나 서블릿(블랙박스) 경로를 별도 태스크로 분리하세요.
 
-**phase 2 (비목표)**: 서비스 간(분산) 트레이서 컨텍스트 전파(다른 JVM — Kafka/HTTP를 건너는 downstream 서비스의 커버리지 병합, C3 예정), 리액티브(WebFlux)·gRPC, drain 모드, 시간 기반
+**phase 2 (비목표)**: 리액티브(WebFlux)·gRPC, drain 모드, 시간 기반
 TTL 축출, JMX, 백엔드 업로드.
 
 > 완성 시 [TIA(Test Impact Analysis)](docs/superpowers/specs/2026-06-13-parallel-jacoco-design.md)
