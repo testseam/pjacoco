@@ -28,6 +28,9 @@ public final class TestStoreRegistry {
     private volatile boolean everHadStore;
     /** Merges scheduled-run coverage into a closing test (BSA-REQ-020); null when scheduleCapture is off. */
     private volatile io.pjacoco.agent.schedule.ScheduleAttribution scheduleAttribution;
+    /** Set by the first test that claims scheduled coverage while nothing captures it (warned once). */
+    private final java.util.concurrent.atomic.AtomicBoolean claimWithoutCaptureWarned =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private final ConcurrentHashMap<String, TestStore> stores = new ConcurrentHashMap<String, TestStore>();
     private final ConcurrentHashMap<String, Integer> retryCounts = new ConcurrentHashMap<String, Integer>();
@@ -220,6 +223,15 @@ public final class TestStoreRegistry {
         TestStore s = testId == null ? null : stores.get(testId);
         if (s == null) return false;
         s.claimScheduled();
+        // Without scheduleCapture nothing records scheduled runs, so the claim can never be honoured.
+        // Say so once: the test would otherwise just get no scheduled coverage, with no hint why.
+        if (scheduleAttribution == null && claimWithoutCaptureWarned.compareAndSet(false, true)) {
+            log.warn("schedule-claim", "test '" + testId + "' asked for the coverage of scheduled runs"
+                    + " (@CoversScheduled, start?scheduled=true or CoverageControl.claimScheduled), but this"
+                    + " agent was started without scheduleCapture=true, so no scheduled run is recorded and"
+                    + " nothing will be merged into any test. Add scheduleCapture=true to the agent options"
+                    + " of this JVM. (Reported once per JVM.)");
+        }
         return true;
     }
 

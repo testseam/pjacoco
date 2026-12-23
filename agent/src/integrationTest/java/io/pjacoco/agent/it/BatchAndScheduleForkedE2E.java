@@ -97,7 +97,7 @@ class BatchAndScheduleForkedE2E {
     }
 
     @Test
-    @DisplayName("BSA-REQ-002/003/020: scheduled runs and Kafka batches reach the right per-test exec")
+    @DisplayName("BSA-REQ-002/003/020/023: scheduled runs and Kafka batches reach the right per-test exec")
     void scheduledRunsAndBatchesAreAttributed(@TempDir Path tmp) throws Exception {
         Path out = tmp.resolve("cov");
         String log = runChild(out, tmp, ",testKeyHeader=X-Test-Id,scheduleCapture=true");
@@ -150,6 +150,7 @@ class BatchAndScheduleForkedE2E {
             }
         }
         assertTrue(log.contains("mixedBatches=1"), log);
+        assertEquals(0, claimWarnings(log), "capture is on, so a claim is not warned about: " + log);
     }
 
     @Test
@@ -169,6 +170,24 @@ class BatchAndScheduleForkedE2E {
         }
         assertFalse(Files.exists(out.resolve("_scheduled")), "nothing is captured when scheduleCapture is off");
         assertTrue(classes(out.resolve("aggregate.exec")).contains(P + "SerialSchedWork"), "the code did run");
+    }
+
+    /** Lines of the child log that warn about a claim made without {@code scheduleCapture}. */
+    private static int claimWarnings(String log) {
+        int count = 0;
+        for (String line : log.split("\n")) {
+            if (line.contains("[WARN]") && line.contains("scheduleCapture")) count++;
+        }
+        return count;
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-023: tests that claim scheduled coverage without scheduleCapture are warned about once")
+    void aClaimWithoutCaptureIsWarnedOnce(@TempDir Path tmp) throws Exception {
+        Path out = tmp.resolve("cov-warn");
+        String log = runChild(out, tmp, "");   // the child claims for two tests (serial, claims)
+
+        assertEquals(1, claimWarnings(log), log);
     }
 
     @Test
