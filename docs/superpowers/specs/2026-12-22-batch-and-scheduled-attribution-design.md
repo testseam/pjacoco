@@ -362,7 +362,7 @@ close():                                                      // 종료 훅
   `agentOptions`를 두 플러그인에 넣었다. 13장.)
 
 **메트릭 (`Metrics.summary` 끝에 덧붙임, 기존 키 이름·순서 유지).**
-`mixedBatches`, `scheduledRuns`, `scheduledShapes`, `scheduledShapeOverflow`, `scheduledRunsMerged`.
+`mixedBatches`, `scheduledExecutions`, `scheduledShapes`, `scheduledShapeOverflow`, `scheduledRunsMerged`.
 
 **출력 구조.**
 
@@ -827,3 +827,49 @@ Maven Central의 3.0.0 에이전트를 받아 새 옵션이 `unknown option`으�
 - 메시지의 미등록 키 경고 문구가 `request for unregistered testId`다(요청이 아니라 메시지).
 - JUnit 4 자동 처리 테스트의 사이드카 `result`가 통과해도 `unknown`이다.
 
+## 14. 남은 항목 처리 (2026-12-23)
+
+13.6과 13.8 ⑤에 남겨 둔 항목을 처리했다. 요구사항은 명세 7절이다.
+
+- **probe 전달 통로 (BSA-REQ-043).** `ProbeRuntimes`가 JaCoCo 자신의 에이전트와 같은 방식을 쓴다. Java 9 이상은
+  `java.lang`에 작은 클래스를 정의하고(`InjectedClassRuntime`), Java 8은 아직 로드되지 않은 JDK 클래스에 필드를
+  더한다(`ModifiedSystemClassRuntime`). 부트스트랩 클래스의 필드는 모든 클래스 로더에서 보이고 앱이 구성할 수 없다.
+  이름을 JaCoCo 에이전트와 다르게 두어 둘을 함께 붙일 수 있다. 둘 다 안 되는 JVM에서만 `LoggerRuntime`으로 돌아가고
+  경고한다. 13.8 ①의 "닿지 않는 `LogManager`"는 이것으로 없어졌다. 그 절의 `ChannelLogger`는 마지막 수단에만 남는다.
+  실제 독립 실행 Tomcat에서 3.0.0은 웹앱 요청을 HTTP 500으로 만들었다. 13.8에서 "추정"으로 적은 것보다 영향이 크다.
+- **JUnit 4 표시 (BSA-REQ-026).** 룰의 옵션이 아니라 JUnit 5와 같은 애너테이션으로 했다. 룰 옵션은 자동 처리(룰
+  없음)에 쓸 수 없고 테스트마다 다르게 줄 수 없다. 에이전트는 테스트킷에 의존하지 않고 이름으로 찾는다.
+- **JUnit 4 자동 처리의 결과 (BSA-REQ-027).** `runLeaf`가 예외를 삼키므로 같은 스레드의 `RunNotifier` 호출에서
+  얻는다. 시작 통지를 못 본 경우에는 `unknown`으로 둔다(위빙이 안 됐을 때 실패를 통과로 적지 않도록).
+- **`PjacocoRule`의 가정 실패.** 가정이 실패한 테스트를 stop하지 않아 store가 열린 채 남던 기존 결함을 함께 고쳤다.
+- **병합 CLI (BSA-REQ-030-12·13).** 색인 세그먼트를 파일 단위로 건너뛰고, 스케줄 커버리지 일부를 읽지 못했으면
+  나머지를 다 쓴 뒤 종료 코드 3을 낸다. `--test-windows`는 아직 릴리스되지 않아 기존 사용자의 계약은 바뀌지 않는다.
+- **이름과 값.** 종료 요약의 실행 횟수를 `scheduledExecutions`로 바꿔 사이드카의 `scheduledRuns`(구간 수)와 구분한다.
+  `scheduled`의 다른 값은 400이다. 둘 다 릴리스 전이라 바꿀 수 있었다.
+- **거부한 키의 경고(BSA-REQ-007), 병합 exec의 세션 시각(BSA-REQ-033).**
+
+작업 중에 찾은 테스트 환경의 문제 둘:
+
+- **플러그인 기능 테스트가 릴리스된 jar를 시험하고 있었다.** 소비자 빌드가 `mavenCentral()`을 먼저 보고, 소스의
+  버전이 마지막 릴리스와 같은 3.0.0이라 3.0.0 공개 뒤로는 방금 빌드한 에이전트가 아니라 Central의 3.0.0을 받았다.
+  Central에서 이 그룹을 찾지 않도록 막았다(`ItSupport.CENTRAL_WITHOUT_PJACOCO`). 13장의 기능 테스트 결과도 이
+  상태에서 나온 것이라 고친 뒤 전체를 다시 돌려 통과를 확인했다.
+- **분산 E2E가 앱 자신의 compose 프로젝트 이름으로 `down -v`를 했다.** 개발자가 같은 이름으로 띄워 둔 컨테이너와
+  데이터 볼륨을 지울 수 있었다. 전용 프로젝트 이름(`pjacoco-e2e-…`)을 쓰게 했다.
+
+CI에는 Maven Central의 429에 대비해 Google 미러를 앞세우는 단계를 넣었다(`.github/ci/`). 미러에 없는 것은 Gradle이
+다음 저장소에서 찾지만, 미러가 내려가면 CI도 실패한다(예비가 아니라 대체다).
+
+남긴 것: 별도 서버 구성에서 테스트 JVM 쪽에 "캡처가 꺼져 있다"는 신호를 주는 일, `agentOptions` 값에 쉼표를 넣는 방법.
+
+### 14.1 리뷰 반영
+
+| 리뷰 | 판정 | 지적 | 처리 |
+|---|---|---|---|
+| 스펙 준수 (Claude Opus) | 조건부 승인 | 003-5와 4장에 옛 이름 `scheduledRuns`, 테스트 위치 안내에 JUnit 4 모듈 누락, 043의 단언 일부 누락, 026·007의 일부 미검증 | 반영 |
+| | | `PjacocoRule`의 가정 실패 수정에 요구사항이 없음 | **기각.** 새 동작이 아니라 기존 결함 수정이다. 테스트와 이 장의 설명으로 충분하다 |
+| 코드 품질 (Claude Opus) | 조건부 승인 | 테스트 안에서 JUnit을 다시 돌리면 통과한 테스트가 `failed`로 적힘(재현) | 반영(027-2). 통지의 `Description`이 지금 테스트일 때만 받는다 |
+| | | exec 하나를 못 쓰면 그 서비스의 나머지도 빠지고 "읽을 수 있는 것은 다 썼다"며 3으로 끝남(재현) | 반영(030-14). 나머지를 쓰고 1로 끝난다 |
+| | | CLI 문서에 종료 코드 3 없음, E2E의 compose 이름이 고정이라 동시 실행이 충돌, 미러 장애 시 CI 실패 | 앞의 둘은 반영, 미러는 의도로 기록 |
+| 코드 (GPT Terra) | 수정 필요 | Java 8 통로를 실제 JDK 8에서 돌리는 CI가 없음 | 반영. `jdk8-compat` 작업에서 에이전트 E2E 10건 |
+| | | `LoggerRuntime`으로 돌아갈 때 로거 등록 실패를 알리지 않음 | **기각.** 이 경로는 등록 여부와 무관하게 "로깅 설정이 계측된 클래스를 깨뜨릴 수 있다"고 항상 경고한다 |
