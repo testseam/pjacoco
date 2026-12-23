@@ -84,14 +84,16 @@ class PjacocoArgsTest {
         for (String name : new String[] {"", "x-y", "9lives", "a=b", "a,b", "a b"}) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> withOptions(option(name, "true")), "name '" + name + "'");
-            assertTrue(e.getMessage().contains("agentOptions"), e.getMessage());
+            assertTrue(e.getMessage().contains("agentOptions") && e.getMessage().contains("'" + name + "'"),
+                    e.getMessage());
         }
     }
 
     @Test
     @DisplayName("BSA-REQ-052: a value that would break the agent argument is rejected")
     void aValueThatWouldBreakTheArgumentIsRejected() {
-        for (String value : new String[] {"", "a,b", "a b", "a\tb", "a\nb", "a\"b", "a'b"}) {
+        for (String value : new String[] {"", "a,b", "a b", "a\tb", "a\nb", "a\u0001b", "a\u007fb", "a\"b", "a'b",
+                "ends-with-backslash\\"}) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> withOptions(option("testKeyHeader", value)), "value '" + value + "'");
             assertTrue(e.getMessage().contains("'testKeyHeader'"), e.getMessage());

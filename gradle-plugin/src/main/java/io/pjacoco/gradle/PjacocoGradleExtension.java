@@ -66,7 +66,7 @@ public abstract class PjacocoGradleExtension {
      * <p>Not accepted (the build fails): the options this block sets itself ({@code destfile},
      * {@code destdir}, {@code port}, {@code includes}, {@code excludes}, {@code aggregate},
      * {@code aggregateFile}, {@code junit4Auto}), a name that is not letters and digits, and a value that
-     * is empty or contains a comma, whitespace, a control character or a quote.
+     * is empty, contains a comma, whitespace, a control character or a quote, or ends in a backslash.
      */
     public abstract MapProperty<String, String> getAgentOptions();
 

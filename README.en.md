@@ -441,6 +441,9 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
      -jar your-app.jar
 ```
 
+`scheduleAttribution` and `scheduleCoalesceGapMillis` only take effect together with `scheduleCapture=true`;
+given without it, the agent warns at start-up.
+
 **Marking the test.** With the default (`scheduleAttribution=optin`) only tests that say they exercise
 scheduled work take it. An unmarked test behaves exactly as before.
 
@@ -623,7 +626,13 @@ pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                      
 - Options the plugin sets itself (`destfile`/`destdir`, `port`, `includes`, `excludes`, `aggregate`,
   `aggregateFile`, `junit4Auto`) cannot go into `agentOptions`; use their own settings. The build fails
   otherwise.
-- The build also fails for a value that is empty or contains a comma, whitespace or a quote.
+- A name must be letters and digits, starting with a letter. A value must not be empty, contain a comma,
+  whitespace, a control character or a quote, or end in `\`. The build fails otherwise.
+- `control` and `address` are passed this way too. The control address the plugin gives the test JVM is fixed
+  at `127.0.0.1:<port>`: with `control=false` nothing listens there (the in-process path does not use it), and
+  with an `address` that is not loopback it cannot be reached at that address.
+- When you put the value of `pjacoco.agentJvmArg` on a shell command line yourself, quote it: a shell may
+  interpret a `$` or `;` in an option value.
 - A name the agent does not know is not stopped by the plugin; the agent ignores it with an `unknown option`
   warning.
 

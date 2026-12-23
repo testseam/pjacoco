@@ -75,6 +75,18 @@ class ScheduledClaimWithoutCaptureTest {
     }
 
     @Test
+    @DisplayName("BSA-REQ-023: a claim that arrives before a configured capture is wired is not warned")
+    void aClaimBeforeAConfiguredCaptureIsWiredIsNotWarned() throws Exception {
+        // The control endpoint answers before the recorder is wired into the registry (agent start-up).
+        registry.scheduleCaptureConfigured();
+        registry.start("T1", null, null);
+
+        assertTrue(registry.claimScheduled("T1"));
+
+        assertEquals(0, warnings(), "scheduleCapture=true was given: " + captured.toString("UTF-8"));
+    }
+
+    @Test
     @DisplayName("BSA-REQ-023: a claim for a test that is not running is not warned")
     void aClaimForAnUnknownTestIsNotWarned() throws Exception {
         assertFalse(registry.claimScheduled("never-started"));

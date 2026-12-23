@@ -430,6 +430,9 @@ java -javaagent:pjacoco-agent.jar=destfile=coverage,port=6310,includes=com.examp
      -jar your-app.jar
 ```
 
+`scheduleAttribution`과 `scheduleCoalesceGapMillis`는 `scheduleCapture=true`와 함께 줄 때만 효과가 있습니다. 빼고 주면
+에이전트가 시작할 때 경고합니다.
+
 **테스트 쪽 표시.** 기본값(`scheduleAttribution=optin`)에서는 스케줄 작업을 검증한다고 표시한 테스트만
 받습니다. 표시하지 않은 테스트는 지금과 똑같습니다.
 
@@ -606,7 +609,12 @@ pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                      
 
 - 플러그인이 직접 다루는 옵션(`destfile`/`destdir`, `port`, `includes`, `excludes`, `aggregate`, `aggregateFile`,
   `junit4Auto`)은 `agentOptions`에 넣을 수 없습니다. 각자의 설정을 쓰세요. 넣으면 빌드가 실패합니다.
-- 값이 비었거나 쉼표·공백·따옴표를 포함해도 빌드가 실패합니다.
+- 이름은 영문자로 시작하는 영문자·숫자여야 합니다. 값은 비어 있거나, 쉼표·공백·제어 문자·따옴표를 포함하거나,
+  `\`로 끝나면 안 됩니다. 어기면 빌드가 실패합니다.
+- `control`과 `address`도 여기로 줍니다. 플러그인이 테스트 JVM에 주는 제어 주소는 `127.0.0.1:<port>`로 고정이므로,
+  `control=false`를 주면 그 주소에는 아무것도 없고(인-프로세스 경로는 그 주소를 쓰지 않습니다), loopback이 아닌
+  `address`를 주면 그 주소로 닿지 않습니다.
+- `pjacoco.agentJvmArg` 값을 셸 명령줄에 직접 쓸 때는 따옴표로 감싸세요. 옵션 값의 `$`나 `;`를 셸이 해석할 수 있습니다.
 - 에이전트가 모르는 이름은 플러그인이 막지 않고, 에이전트가 `unknown option` 경고와 함께 무시합니다.
 
 | 옵션 | 의미 | 기본 |

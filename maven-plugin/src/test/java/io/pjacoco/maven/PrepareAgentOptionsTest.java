@@ -62,18 +62,70 @@ class PrepareAgentOptionsTest {
         for (String name : new String[] {"", "x-y", "9lives", "a=b", "a,b", "a b"}) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> withOptions(option(name, "true")), "name '" + name + "'");
-            assertTrue(e.getMessage().contains("agentOptions"), e.getMessage());
+            assertTrue(e.getMessage().contains("agentOptions") && e.getMessage().contains("'" + name + "'"),
+                    e.getMessage());
         }
     }
 
     @Test
     @DisplayName("BSA-REQ-052: a value that would break the agent argument is rejected")
     void aValueThatWouldBreakTheArgumentIsRejected() {
-        for (String value : new String[] {"", "a,b", "a b", "a\tb", "a\nb", "a\"b", "a'b"}) {
+        for (String value : new String[] {"", "a,b", "a b", "a\tb", "a\nb", "a\u0001b", "a\u007fb", "a\"b", "a'b",
+                "ends-with-backslash\\"}) {
             IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                     () -> withOptions(option("testKeyHeader", value)), "value '" + value + "'");
             assertTrue(e.getMessage().contains("'testKeyHeader'"), e.getMessage());
         }
         assertThrows(IllegalArgumentException.class, () -> withOptions(option("testKeyHeader", null)));
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-052: a name this plugin does not know is passed through for the agent to judge")
+    void aNameTheAgentMayNotKnowIsPassedThrough() {
+        assertEquals("destfile=/o,port=6310,includes=com.a.*,someFutureOption=on",
+                withOptions(option("someFutureOption", "on")));
+    }
+
+    // ---- the goal itself: what a Maven build sees ------------------------------------------------
+
+    private static PrepareAgentMojo mojo(Map<String, String> agentOptions) throws Exception {
+        PrepareAgentMojo mojo = new PrepareAgentMojo();
+        mojo.project = new org.apache.maven.project.MavenProject();
+        org.apache.maven.artifact.Artifact agent = new org.apache.maven.artifact.DefaultArtifact(
+                "dev.testseam.pjacoco", "pjacoco-agent", "0", "runtime", "jar", "",
+                new org.apache.maven.artifact.handler.DefaultArtifactHandler("jar"));
+        agent.setFile(java.io.File.createTempFile("pjacoco-agent", ".jar"));
+        agent.getFile().deleteOnExit();
+        mojo.pluginArtifactMap = Collections.singletonMap(PrepareAgentMojo.AGENT_ARTIFACT, agent);
+        mojo.port = 6310;
+        mojo.destfile = "/o";
+        mojo.propertyName = "pjacoco.argLine";
+        mojo.aggregate = true;
+        mojo.junit4Auto = true;
+        mojo.agentOptions = agentOptions;
+        return mojo;
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-051: prepare-agent puts the agent options into pjacoco.argLine")
+    void theGoalPutsAgentOptionsIntoTheArgLine() throws Exception {
+        PrepareAgentMojo mojo = mojo(option("scheduleCapture", "true"));
+
+        mojo.execute();
+
+        String argLine = mojo.project.getProperties().getProperty("pjacoco.argLine");
+        assertTrue(argLine.contains("=destfile=/o,port=6310,scheduleCapture=true\" "), argLine);
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-052: prepare-agent fails the build for an option the plugin sets itself")
+    void theGoalFailsTheBuildForAnOptionThePluginOwns() throws Exception {
+        PrepareAgentMojo mojo = mojo(option("port", "7000"));
+
+        org.apache.maven.plugin.MojoExecutionException e =
+                assertThrows(org.apache.maven.plugin.MojoExecutionException.class, mojo::execute);
+
+        assertTrue(e.getMessage().contains("'port'") && e.getMessage().contains("<port>"), e.getMessage());
+        assertEquals(null, mojo.project.getProperties().getProperty("pjacoco.argLine"), "nothing is set");
     }
 }

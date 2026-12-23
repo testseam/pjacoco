@@ -59,6 +59,18 @@ public final class AgentOptions {
     /** Checked at parse time so a bad value is reported at start-up; the accessors fall back to the
      *  default instead of failing the agent. */
     private static void validateScheduleOptions(Map<String, String> m, java.util.List<String> warnings) {
+        // The other two schedule options only tune the capture. Without it they change nothing, which
+        // would otherwise go unnoticed: scheduleAttribution=all alone gives no test any scheduled coverage.
+        if (!Boolean.parseBoolean(m.get("scheduleCapture"))) {
+            String given = m.containsKey("scheduleAttribution") && m.containsKey("scheduleCoalesceGapMillis")
+                    ? "scheduleAttribution and scheduleCoalesceGapMillis have"
+                    : m.containsKey("scheduleAttribution") ? "scheduleAttribution has"
+                    : m.containsKey("scheduleCoalesceGapMillis") ? "scheduleCoalesceGapMillis has" : null;
+            if (given != null) {
+                warnings.add(given + " no effect without scheduleCapture=true: no scheduled run is recorded");
+                return;
+            }
+        }
         String attribution = m.get("scheduleAttribution");
         if (attribution != null && !"optin".equals(attribution) && !"all".equals(attribution)) {
             warnings.add("scheduleAttribution='" + attribution + "' is not 'optin' or 'all'; using 'optin'");

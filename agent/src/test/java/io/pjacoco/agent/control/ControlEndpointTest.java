@@ -75,4 +75,24 @@ class ControlEndpointTest {
         org.junit.jupiter.api.Assertions.assertFalse(registry.peek("Plain").claimsScheduled());
         org.junit.jupiter.api.Assertions.assertFalse(registry.peek("Off").claimsScheduled());
     }
+
+    @Test
+    @DisplayName("BSA-REQ-023: start?scheduled=true without scheduleCapture still answers 200 and is warned about once")
+    void aScheduledStartWithoutCaptureAnswers200AndIsWarnedOnce() throws Exception {
+        java.io.PrintStream originalErr = System.err;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        System.setErr(new java.io.PrintStream(captured, true, "UTF-8"));
+        try {
+            assertEquals(200, post("/__coverage__/test/start?testId=W1&scheduled=true"));
+            assertEquals(200, post("/__coverage__/test/start?testId=W2&scheduled=true"));
+            assertEquals(200, post("/__coverage__/test/stop?testId=W1&result=passed"));
+        } finally {
+            System.setErr(originalErr);
+        }
+        int warnings = 0;
+        for (String line : captured.toString("UTF-8").split("\n")) {
+            if (line.contains("[WARN]") && line.contains("scheduleCapture")) warnings++;
+        }
+        assertEquals(1, warnings, captured.toString("UTF-8"));
+    }
 }

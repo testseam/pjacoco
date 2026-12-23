@@ -115,6 +115,14 @@ public class PjacocoPlugin implements Plugin<Project> {
     /** Composes the {@code -javaagent} argument from the extension's settings. An {@code agentOptions}
      *  entry the plugin cannot accept fails the build with the reason (it is the user's configuration). */
     static String agentJvmArg(PjacocoGradleExtension ext, String agentJarPath, String destfilePath) {
+        // Not getOrElse(emptyMap()): one entry whose provider has no value makes the whole map "absent",
+        // and falling back to an empty map would silently drop every other option as well.
+        java.util.Map<String, String> agentOptions = ext.getAgentOptions().getOrNull();
+        if (agentOptions == null) {
+            throw new org.gradle.api.InvalidUserDataException("pjacoco.agentOptions: one of the values has no"
+                    + " value (a provider that is not set, such as a Gradle property that was not passed)."
+                    + " Give every option a value or do not add it.");
+        }
         try {
             return PjacocoArgs.javaagent(agentJarPath, ext.getPort().get(), destfilePath,
                     ext.getIncludes().getOrElse(java.util.Collections.emptyList()),
@@ -122,7 +130,7 @@ public class PjacocoPlugin implements Plugin<Project> {
                     ext.getAggregate().getOrElse(true),
                     ext.getAggregateFile().getOrElse(""),
                     ext.getJunit4Auto().getOrElse(true),
-                    ext.getAgentOptions().getOrElse(java.util.Collections.emptyMap()));
+                    agentOptions);
         } catch (IllegalArgumentException e) {
             throw new org.gradle.api.InvalidUserDataException(e.getMessage(), e);
         }

@@ -78,7 +78,7 @@ public class PrepareAgentMojo extends AbstractMojo {
      * <p>Not accepted (the build fails): the options this goal sets itself ({@code destfile},
      * {@code destdir}, {@code port}, {@code includes}, {@code excludes}, {@code aggregate},
      * {@code aggregateFile}, {@code junit4Auto}), a name that is not letters and digits, and a value that
-     * is empty or contains a comma, whitespace, a control character or a quote.
+     * is empty, contains a comma, whitespace, a control character or a quote, or ends in a backslash.
      */
     @Parameter
     Map<String, String> agentOptions;
@@ -167,8 +167,8 @@ public class PrepareAgentMojo extends AbstractMojo {
                         + " (letters and digits, starting with a letter)");
             }
             if (!isOptionValue(value)) {
-                throw new IllegalArgumentException("agentOptions: the value of '" + name + "' must not be empty"
-                        + " or contain a comma, whitespace, a control character or a quote");
+                throw new IllegalArgumentException("agentOptions: the value of '" + name + "' must not be empty,"
+                        + " contain a comma, whitespace, a control character or a quote, or end in a backslash");
             }
             opts.append(',').append(name).append('=').append(value);
         }
@@ -191,9 +191,10 @@ public class PrepareAgentMojo extends AbstractMojo {
         return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
     }
 
-    /** The agent splits its argument at commas, and surefire splits the argLine at spaces. */
+    /** The agent splits its argument at commas, and surefire splits the argLine at spaces. The argument
+     *  is put in double quotes, so a backslash at the very end would escape the closing quote. */
     private static boolean isOptionValue(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value == null || value.isEmpty() || value.charAt(value.length() - 1) == '\\') {
             return false;
         }
         for (int i = 0; i < value.length(); i++) {

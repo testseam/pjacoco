@@ -42,8 +42,33 @@ class PjacocoPluginTest {
     }
 
     @Test
-    @org.junit.jupiter.api.DisplayName("BSA-REQ-050: pjacoco.agentJvmArg carries the agent options")
-    void agentJvmArgCarriesAgentOptions() {
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-050: an agent option given as a provider is resolved when the argument is composed")
+    void anAgentOptionGivenAsAProviderIsResolved() {
+        Project project = applied();
+        PjacocoGradleExtension ext = project.getExtensions().getByType(PjacocoGradleExtension.class);
+        ext.getAgentOptions().put("commitSha", project.provider(() -> "abc123"));
+        assertEquals("-javaagent:/x/agent.jar=destfile=/out,port=6310,commitSha=abc123",
+                PjacocoPlugin.agentJvmArg(ext, "/x/agent.jar", "/out"));
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-052: an agent option whose provider has no value fails instead of dropping every option")
+    void anAgentOptionWithoutAValueFailsInsteadOfDroppingTheOthers() {
+        Project project = applied();
+        PjacocoGradleExtension ext = project.getExtensions().getByType(PjacocoGradleExtension.class);
+        ext.getAgentOptions().put("scheduleCapture", "true");
+        ext.getAgentOptions().put("commitSha", project.getProviders().gradleProperty("noSuchProperty"));
+
+        org.gradle.api.InvalidUserDataException e = org.junit.jupiter.api.Assertions.assertThrows(
+                org.gradle.api.InvalidUserDataException.class,
+                () -> PjacocoPlugin.agentJvmArg(ext, "/x/agent.jar", "/out"));
+
+        assertTrue(e.getMessage().contains("agentOptions"), e.getMessage());
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-050: the composed agent argument carries the agent options")
+    void theComposedArgumentCarriesAgentOptions() {
         Project project = applied();
         PjacocoGradleExtension ext = project.getExtensions().getByType(PjacocoGradleExtension.class);
         ext.getAgentOptions().put("scheduleCapture", "true");

@@ -324,13 +324,16 @@ public void close()
 - `samples/maven-sample/pom.xml`에 `<agentOptions><commitSha>…`, `ci.yml`의 `maven-sample` 작업에 확인 단계를
   넣고 플러그인 설치에서 `-DskipTests`를 뺀다.
 
-### 과제 15: 캡처가 꺼진 에이전트의 표시 경고 (2026-12-23 추가, 설계 13.3)
+### 과제 15: 캡처가 꺼진 에이전트의 경고 (2026-12-23 추가, 설계 13.3)
 
-**REQ-IDs:** BSA-REQ-023
+**REQ-IDs:** BSA-REQ-023, BSA-REQ-024
 
-- 테스트 먼저: `ScheduledClaimWithoutCaptureTest` 3건, `BatchAndScheduleForkedE2E#aClaimWithoutCaptureIsWarnedOnce`와
-  기존 `#scheduledRunsAndBatchesAreAttributed`에 "경고 없음" 단언.
-- `TestStoreRegistry.claimScheduled`: 귀속이 연결되지 않았으면 JVM당 한 번 경고한다.
+- 테스트 먼저: `ScheduledClaimWithoutCaptureTest` 4건, `ControlEndpointTest`의 HTTP 경로 1건,
+  `BatchAndScheduleForkedE2E#aClaimWithoutCaptureIsWarnedOnce`와 기존 `#scheduledRunsAndBatchesAreAttributed`에
+  "경고 없음" 단언, `AgentOptionsScheduleTest` 3건.
+- `TestStoreRegistry.claimScheduled`: `scheduleCapture` 없이 시작한 에이전트면 JVM당 한 번 경고한다.
+  `Bootstrap`은 제어 엔드포인트를 열기 전에 `scheduleCaptureConfigured()`로 옵션 값을 알린다.
+- `AgentOptions`: `scheduleAttribution`·`scheduleCoalesceGapMillis`를 `scheduleCapture=true` 없이 주면 경고한다.
 
 ### 과제 16: README (2026-12-23 추가, 설계 13.4)
 
@@ -340,6 +343,16 @@ public void close()
   설명, CI 설명, 설계 문서 목록.
 - 영문: 트레이서 절과 옵션 7개를 한글판에 맞춘다.
 
+### 과제 17: 추가분의 회귀 (2026-12-23 추가)
+
+**REQ-IDs:** BSA-REQ-023, BSA-REQ-024, BSA-REQ-040, BSA-REQ-050, BSA-REQ-051, BSA-REQ-052
+
+- 과제 13의 명령을 다시 돌린다(CI `gradle` 작업과 같은 명령. `:gradle-plugin:test` 포함).
+- `mvn -f maven-plugin/pom.xml install`(단위 테스트 포함)과 `mvn -f samples/maven-sample/pom.xml test`를 돌리고
+  `target/pjacoco/manifest.json`의 `commitSha`를 본다. 로컬에서는 `-Dmaven.repo.local=<임시 디렉터리>`로 격리한다
+  (버전이 3.0.0이라 `~/.m2`에 설치하면 Maven Central의 3.0.0을 가린다).
+- 완료 조건: BSA-REQ-023·024·050·051·052의 수용 테스트가 모두 통과하고 기존 스위트가 그대로 통과한다.
+
 ## 순서와 의존
 
 ```
@@ -348,7 +361,7 @@ public void close()
                          9 ── 10 ──┘
 ```
 
-과제 14·15·16은 13 뒤에 서로 독립으로 한다(독푸딩에서 나온 추가분).
+과제 14·15·16은 13 뒤에 서로 독립으로 하고, 17로 닫는다(독푸딩에서 나온 추가분).
 
 ## 위험
 
