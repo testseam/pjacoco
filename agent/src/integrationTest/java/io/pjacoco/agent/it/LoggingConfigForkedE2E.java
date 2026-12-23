@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import org.jacoco.core.data.ExecutionData;
 import org.jacoco.core.tools.ExecFileLoader;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -52,10 +53,6 @@ class LoggingConfigForkedE2E {
     }
 
     /** Runs the child with the agent; returns {exit code, log}. */
-    private static Object[] runChild(Path out, Path tmp, String... args) throws Exception {
-        return runChildWith(null, out, tmp, args);
-    }
-
     private static Object[] runChildWith(String jvmArg, Path out, Path tmp, String... args) throws Exception {
         String agentJar = System.getProperty("pjacoco.shadedJar");
         assertTrue(agentJar != null && new File(agentJar).isFile(),
@@ -91,70 +88,54 @@ class LoggingConfigForkedE2E {
         return names;
     }
 
-    @Test
-    void anApplicationThatResetsJulLevelsAndRaisesTheRootLevelStillRuns(@TempDir Path tmp) throws Exception {
-        Path out = tmp.resolve("cov-levels");
-
-        Object[] result = runChild(out, tmp, "levels");
-
-        assertEquals(0, ((Integer) result[0]).intValue(), (String) result[1]);
-        assertTrue(((String) result[1]).contains("CHILD_DONE sum=3"), (String) result[1]);
-        assertTrue(coveredClasses(out.resolve("aggregate.exec")).contains(P + "AfterLevelReset"),
-                "the class initialized after the change is still covered: " + result[1]);
-    }
-
-    @Test
-    void anApplicationThatResetsTheLogManagerStillRuns(@TempDir Path tmp) throws Exception {
-        Path out = tmp.resolve("cov-manager");
-
-        Object[] result = runChild(out, tmp, "manager");
-
-        assertEquals(0, ((Integer) result[0]).intValue(), (String) result[1]);
-        assertTrue(((String) result[1]).contains("CHILD_DONE sum=4"), (String) result[1]);
-        assertTrue(coveredClasses(out.resolve("aggregate.exec")).contains(P + "AfterManagerReset"),
-                "the class initialized after the reset is still covered: " + result[1]);
-    }
-
-    @Test
-    void bothChangesTogetherStillRun(@TempDir Path tmp) throws Exception {
-        Path out = tmp.resolve("cov-both");
-
-        Object[] result = runChild(out, tmp, "levels", "manager");
-
-        assertEquals(0, ((Integer) result[0]).intValue(), (String) result[1]);
-        assertTrue(((String) result[1]).contains("CHILD_DONE sum=6"), (String) result[1]);
-    }
-
-    /**
-     * JBoss LogManager and the Log4j JUL bridge never accept a logger from outside ({@code addLogger}
-     * always answers false), so the agent cannot put its own logger in place. It must say so with the
-     * manager's name, not claim that a logger of that name already existed, and the application must run
-     * as it did before the fix.
-     */
-    @Test
-    void aLogManagerThatAcceptsNoLoggerIsNamedInTheWarningAndTheApplicationRuns(@TempDir Path tmp) throws Exception {
-        Path out = tmp.resolve("cov-refusing");
-
-        Object[] result = runChildWith("-Djava.util.logging.manager=sample.logging.RefusingLogManager", out, tmp);
-
+    /** The application ends normally, nothing is warned about, and the classes it used last are covered. */
+    private static void assertRunsAndIsCovered(String manager, Path tmp, int sum, String covered, String... args)
+            throws Exception {
+        Path out = tmp.resolve("cov");
+        Object[] result = runChildWith(manager == null ? null : "-Djava.util.logging.manager=sample.logging." + manager,
+                out, tmp, args);
         String log = (String) result[1];
         assertEquals(0, ((Integer) result[0]).intValue(), log);
-        assertTrue(log.contains("CHILD_DONE sum=1"), log);
-        int warnings = 0;
-        for (String line : log.split("\n")) {
-            if (line.contains("[pjacoco][WARN]") && line.contains("jacoco-runtime")) {
-                warnings++;
-                assertTrue(line.contains("sample.logging.RefusingLogManager"), "names the manager: " + line);
-            }
-        }
-        assertEquals(1, warnings, log);
+        assertTrue(log.contains("CHILD_DONE sum=" + sum), log);
+        assertTrue(!log.contains("[WARN]"), log);
+        assertTrue(coveredClasses(out.resolve("aggregate.exec")).contains(P + covered), log);
     }
 
     @Test
-    void theDefaultLogManagerGivesNoWarning(@TempDir Path tmp) throws Exception {
-        Object[] result = runChild(tmp.resolve("cov-default"), tmp);
+    @DisplayName("BSA-REQ-043: JUL levels reset and the root level raised")
+    void anApplicationThatResetsJulLevelsAndRaisesTheRootLevelStillRuns(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered(null, tmp, 3, "AfterLevelReset", "levels");
+    }
 
-        assertEquals(0, ((Integer) result[0]).intValue(), (String) result[1]);
-        assertTrue(!((String) result[1]).contains("[WARN]"), (String) result[1]);
+    @Test
+    @DisplayName("BSA-REQ-043: LogManager.reset()")
+    void anApplicationThatResetsTheLogManagerStillRuns(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered(null, tmp, 4, "AfterManagerReset", "manager");
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-043: both together")
+    void bothChangesTogetherStillRun(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered(null, tmp, 6, "AfterManagerReset", "levels", "manager");
+    }
+
+    /** JBoss LogManager and the Log4j JUL bridge: {@code addLogger} always answers false. */
+    @Test
+    @DisplayName("BSA-REQ-043: a LogManager that accepts no logger")
+    void aLogManagerThatAcceptsNoLoggerDoesNotMatter(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered("RefusingLogManager", tmp, 3, "AfterLevelReset", "levels");
+    }
+
+    /** Tomcat's JULI: a thread with a web application's context loader gets loggers of its own. */
+    @Test
+    @DisplayName("BSA-REQ-043: loggers per context class loader")
+    void aLogManagerWithLoggersPerContextLoaderDoesNotMatter(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered("PerContextLoaderLogManager", tmp, 5, "AfterContextLoaderSwitch", "contextloader");
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-043: the default LogManager, left alone")
+    void theDefaultLogManagerGivesNoWarning(@TempDir Path tmp) throws Exception {
+        assertRunsAndIsCovered(null, tmp, 1, "BeforeAnyChange");
     }
 }

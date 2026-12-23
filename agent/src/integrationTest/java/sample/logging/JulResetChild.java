@@ -12,13 +12,15 @@ import java.util.logging.Logger;
  * <p>Arguments: {@code levels} resets every JUL logger's level and raises the root level above INFO, which
  * is what Logback's {@code LevelChangePropagator} (as Spring Boot configures it) does for
  * {@code logging.level.root=WARN}. {@code manager} calls {@code LogManager.reset()}, a common step of
- * installing the jul-to-slf4j bridge.
+ * installing the jul-to-slf4j bridge. {@code contextloader} gives the thread another context class
+ * loader, as a servlet container does for a web application.
  */
 public class JulResetChild {
 
     static class BeforeAnyChange { static int value() { return 1; } }
     static class AfterLevelReset { static int value() { return 2; } }
     static class AfterManagerReset { static int value() { return 3; } }
+    static class AfterContextLoaderSwitch { static int value() { return 4; } }
 
     public static void main(String[] args) {
         int sum = BeforeAnyChange.value();
@@ -34,6 +36,10 @@ public class JulResetChild {
             } else if ("manager".equals(arg)) {
                 LogManager.getLogManager().reset();
                 sum += AfterManagerReset.value();
+            } else if ("contextloader".equals(arg)) {
+                Thread.currentThread().setContextClassLoader(
+                        new java.net.URLClassLoader(new java.net.URL[0], JulResetChild.class.getClassLoader()));
+                sum += AfterContextLoaderSwitch.value();
             }
         }
         System.out.println("CHILD_DONE sum=" + sum);
