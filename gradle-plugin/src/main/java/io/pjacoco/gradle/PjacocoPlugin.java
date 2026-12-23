@@ -77,12 +77,7 @@ public class PjacocoPlugin implements Plugin<Project> {
         Provider<String> destfilePath = ext.getDestfile().map(d -> d.getAsFile().getAbsolutePath());
 
         Provider<String> agentJvmArg = project.provider(() ->
-                PjacocoArgs.javaagent(agentJarPath.get(), ext.getPort().get(), destfilePath.get(),
-                        ext.getIncludes().getOrElse(java.util.Collections.emptyList()),
-                        ext.getExcludes().getOrElse(java.util.Collections.emptyList()),
-                        ext.getAggregate().getOrElse(true),
-                        ext.getAggregateFile().getOrElse(""),
-                        ext.getJunit4Auto().getOrElse(true)));
+                agentJvmArg(ext, agentJarPath.get(), destfilePath.get()));
         Provider<String> controlUrlArg = ext.getPort().map(PjacocoArgs::controlUrlArg);
 
         ext.getAgentJvmArg().set(agentJvmArg);
@@ -115,6 +110,22 @@ public class PjacocoPlugin implements Plugin<Project> {
                 });
             }
         });
+    }
+
+    /** Composes the {@code -javaagent} argument from the extension's settings. An {@code agentOptions}
+     *  entry the plugin cannot accept fails the build with the reason (it is the user's configuration). */
+    static String agentJvmArg(PjacocoGradleExtension ext, String agentJarPath, String destfilePath) {
+        try {
+            return PjacocoArgs.javaagent(agentJarPath, ext.getPort().get(), destfilePath,
+                    ext.getIncludes().getOrElse(java.util.Collections.emptyList()),
+                    ext.getExcludes().getOrElse(java.util.Collections.emptyList()),
+                    ext.getAggregate().getOrElse(true),
+                    ext.getAggregateFile().getOrElse(""),
+                    ext.getJunit4Auto().getOrElse(true),
+                    ext.getAgentOptions().getOrElse(java.util.Collections.emptyMap()));
+        } catch (IllegalArgumentException e) {
+            throw new org.gradle.api.InvalidUserDataException(e.getMessage(), e);
+        }
     }
 
     /**

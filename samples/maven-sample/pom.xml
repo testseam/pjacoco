@@ -66,6 +66,10 @@
           <includes>
             <include>com.sample.Calc</include>
           </includes>
+          <!-- any other agent option, by name; commitSha is written to target/pjacoco/manifest.json -->
+          <agentOptions>
+            <commitSha>maven-sample</commitSha>
+          </agentOptions>
         </configuration>
       </plugin>
       <plugin>

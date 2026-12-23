@@ -40,4 +40,14 @@ class PjacocoPluginTest {
         ext.getPort().set(6399);
         assertEquals("-Dpjacoco.control-url=http://127.0.0.1:6399", ext.getControlUrlArg().get());
     }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("BSA-REQ-050: pjacoco.agentJvmArg carries the agent options")
+    void agentJvmArgCarriesAgentOptions() {
+        Project project = applied();
+        PjacocoGradleExtension ext = project.getExtensions().getByType(PjacocoGradleExtension.class);
+        ext.getAgentOptions().put("scheduleCapture", "true");
+        assertEquals("-javaagent:/x/agent.jar=destfile=/out,port=6310,scheduleCapture=true",
+                PjacocoPlugin.agentJvmArg(ext, "/x/agent.jar", "/out"));
+    }
 }

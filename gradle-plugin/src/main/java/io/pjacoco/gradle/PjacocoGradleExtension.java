@@ -2,6 +2,7 @@ package io.pjacoco.gradle;
 
 import org.gradle.api.file.DirectoryProperty;
 import org.gradle.api.provider.ListProperty;
+import org.gradle.api.provider.MapProperty;
 import org.gradle.api.provider.Property;
 
 /**
@@ -15,6 +16,7 @@ import org.gradle.api.provider.Property;
  *     excludes.set(emptyList())
  *     destfile.set(layout.buildDirectory.dir("pjacoco"))
  *     attachTo.set(listOf("integrationTest"))      // task names to auto-inject the agent into
+ *     agentOptions.put("scheduleCapture", "true")  // any other agent option, by name
  * }
  * }</pre>
  *
@@ -53,6 +55,20 @@ public abstract class PjacocoGradleExtension {
 
     /** Weave JUnit 4's {@code runLeaf} for zero-touch per-test activation. Default true. */
     public abstract Property<Boolean> getJunit4Auto();
+
+    /**
+     * Further agent options by name, for the options this block has no setting of its own for (for example
+     * {@code scheduleCapture}, {@code testKeyHeader}, {@code traceKeyAutoCreate}). Each entry is appended to
+     * the agent argument as {@code ,name=value}, so it reaches both the {@link #getAttachTo() attached}
+     * tasks and {@link #getAgentJvmArg()}. The names are those of the agent's option table; one this agent
+     * version does not know is ignored by the agent with a warning.
+     *
+     * <p>Not accepted (the build fails): the options this block sets itself ({@code destfile},
+     * {@code destdir}, {@code port}, {@code includes}, {@code excludes}, {@code aggregate},
+     * {@code aggregateFile}, {@code junit4Auto}), a name that is not letters and digits, and a value that
+     * is empty or contains a comma, whitespace, a control character or a quote.
+     */
+    public abstract MapProperty<String, String> getAgentOptions();
 
     /** Read-only (plugin-populated): the composed {@code -javaagent:...} argument. */
     public abstract Property<String> getAgentJvmArg();

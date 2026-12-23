@@ -1,7 +1,11 @@
 package io.pjacoco.maven;
 
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import org.apache.maven.artifact.Artifact;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -65,6 +69,20 @@ public class PrepareAgentMojo extends AbstractMojo {
     @Parameter(property = "pjacoco.skip", defaultValue = "false")
     boolean skip;
 
+    /**
+     * Further agent options by name, for the options this goal has no parameter of its own for (for example
+     * {@code <agentOptions><scheduleCapture>true</scheduleCapture></agentOptions>}). Each entry is appended
+     * to the agent argument as {@code ,name=value}. The names are those of the agent's option table; one
+     * this agent version does not know is ignored by the agent with a warning.
+     *
+     * <p>Not accepted (the build fails): the options this goal sets itself ({@code destfile},
+     * {@code destdir}, {@code port}, {@code includes}, {@code excludes}, {@code aggregate},
+     * {@code aggregateFile}, {@code junit4Auto}), a name that is not letters and digits, and a value that
+     * is empty or contains a comma, whitespace, a control character or a quote.
+     */
+    @Parameter
+    Map<String, String> agentOptions;
+
     @Override
     public void execute() throws MojoExecutionException {
         if (skip) {
@@ -79,7 +97,13 @@ public class PrepareAgentMojo extends AbstractMojo {
 
         // Quote the -javaagent arg (like jacoco:prepare-agent) so a space in the jar path or destfile
         // does not make surefire split it into multiple JVM args.
-        String agentArg = "\"-javaagent:" + agent.getFile().getAbsolutePath() + "=" + options() + "\"";
+        String options;
+        try {
+            options = options(destfile, port, includes, excludes, aggregate, aggregateFile, junit4Auto, agentOptions);
+        } catch (IllegalArgumentException e) {
+            throw new MojoExecutionException(e.getMessage(), e);
+        }
+        String agentArg = "\"-javaagent:" + agent.getFile().getAbsolutePath() + "=" + options + "\"";
         String controlUrlArg = "-Dpjacoco.control-url=http://127.0.0.1:" + port;
         String composed = agentArg + " " + controlUrlArg;
 
@@ -89,7 +113,14 @@ public class PrepareAgentMojo extends AbstractMojo {
         getLog().info("[pjacoco] " + propertyName + " set (port=" + port + ", destfile=" + destfile + ")");
     }
 
-    private String options() {
+    /**
+     * The agent's option string (what follows {@code -javaagent:<jar>=}).
+     *
+     * @throws IllegalArgumentException for an {@code agentOptions} entry that cannot be accepted
+     */
+    static String options(String destfile, int port, List<String> includes, List<String> excludes,
+                          boolean aggregate, String aggregateFile, boolean junit4Auto,
+                          Map<String, String> agentOptions) {
         StringBuilder opts = new StringBuilder();
         opts.append("destfile=").append(destfile);
         opts.append(",port=").append(port);
@@ -108,7 +139,70 @@ public class PrepareAgentMojo extends AbstractMojo {
         if (!junit4Auto) {
             opts.append(",junit4Auto=false");
         }
+        appendAgentOptions(opts, agentOptions);
         return opts.toString();
+    }
+
+    /** Agent options this goal composes from its own parameters; {@code destdir} is the agent's alias of
+     *  {@code destfile}. Passing one through {@code agentOptions} would contradict the value the goal
+     *  also uses elsewhere (the control URL). */
+    private static final Set<String> OWNED = new HashSet<String>(Arrays.asList(
+            "destfile", "destdir", "port", "includes", "excludes", "aggregate", "aggregateFile", "junit4Auto"));
+
+    // The same rules as the Gradle plugin's PjacocoArgs (the two plugins are separate builds and share no code).
+    private static void appendAgentOptions(StringBuilder opts, Map<String, String> agentOptions) {
+        if (agentOptions == null || agentOptions.isEmpty()) {
+            return;
+        }
+        // Name order: the same configuration always gives the same argument.
+        for (Map.Entry<String, String> option : new TreeMap<String, String>(agentOptions).entrySet()) {
+            String name = option.getKey();
+            String value = option.getValue();
+            if (OWNED.contains(name)) {
+                throw new IllegalArgumentException("agentOptions: '" + name + "' is set by the plugin; use the"
+                        + " <" + ("destdir".equals(name) ? "destfile" : name) + "> parameter instead");
+            }
+            if (!isOptionName(name)) {
+                throw new IllegalArgumentException("agentOptions: '" + name + "' is not an agent option name"
+                        + " (letters and digits, starting with a letter)");
+            }
+            if (!isOptionValue(value)) {
+                throw new IllegalArgumentException("agentOptions: the value of '" + name + "' must not be empty"
+                        + " or contain a comma, whitespace, a control character or a quote");
+            }
+            opts.append(',').append(name).append('=').append(value);
+        }
+    }
+
+    private static boolean isOptionName(String name) {
+        if (name == null || name.isEmpty() || !isLetter(name.charAt(0))) {
+            return false;
+        }
+        for (int i = 1; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (!isLetter(c) && !(c >= '0' && c <= '9')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isLetter(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    }
+
+    /** The agent splits its argument at commas, and surefire splits the argLine at spaces. */
+    private static boolean isOptionValue(String value) {
+        if (value == null || value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == ',' || c == '"' || c == '\'' || Character.isWhitespace(c) || Character.isISOControl(c)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String join(List<String> patterns) {
