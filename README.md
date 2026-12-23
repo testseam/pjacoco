@@ -179,12 +179,14 @@ class OwnerBlackBoxIT {
 > Maven Central과 Gradle Plugin Portal에서 바로 받아집니다(로컬 설치 불필요) — 배포 절차·검증은
 > [`docs/PUBLISHING.md`](docs/PUBLISHING.md) 참고.
 
-> ⚠️ **v3.0.0 이하의 알려진 문제.** 앱이 `java.util.logging`의 루트 레벨을 INFO보다 높이면(예: Spring Boot의
-> `logging.level.root=WARN`), 그 뒤에 처음 쓰이는 클래스가 `$jacocoInit`에서
-> `ClassCastException: java.lang.Long cannot be cast to [Z`로 초기화에 실패합니다. Gradle 테스트 태스크의 Spring
-> Boot 앱에서 확인했습니다. v3.0.0 다음 릴리스에서 고쳤습니다. 그 전 버전에서는 `logging.level.jacoco-runtime=TRACE`를
-> 더하면 피할 수 있습니다. JBoss LogManager나 Log4j의 JUL 브리지처럼 `java.util.logging.manager`를 바꾼 JVM에는 이
-> 수정이 적용되지 않고, 에이전트가 시작할 때 그 사실을 경고합니다.
+> ⚠️ **v3.0.0 이하의 알려진 문제: 에이전트가 붙은 앱이 깨질 수 있습니다.** 클래스가 처음 쓰일 때 `$jacocoInit`에서
+> `ClassCastException: java.lang.Long cannot be cast to [Z`로 초기화에 실패합니다. 에이전트가 `java.util.logging`을
+> 거쳐 데이터를 넘기기 때문이고, 다음 구성에서 확인했습니다. v3.0.0 다음 릴리스에서 고쳤습니다.
+>
+> - 독립 실행 Tomcat(`catalina.sh`): 웹앱 요청이 HTTP 500이 됩니다.
+> - `java.util.logging.manager`를 JBoss LogManager나 Log4j의 JUL 브리지로 바꾼 JVM
+> - 루트 로그 레벨을 INFO보다 높인 Spring Boot 앱(`logging.level.root=WARN`), Gradle 테스트 태스크. 이 경우는
+>   `logging.level.jacoco-runtime=TRACE`를 더하면 피할 수 있습니다.
 
 ## 인-프로세스 per-test 커버리지 (서블릿 경계 없이)
 
@@ -401,7 +403,7 @@ ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, valu
 record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // Kafka 헤더 값은 UTF-8 바이트
 ```
 
-JMS는 문자열 프로퍼티, AMQP는 메시지 헤더(`messageProperties.setHeader("x-test-id", testId)`)에서 같은 이름으로
+JMS는 문자열 프로퍼티(JMS 규격이 프로퍼티 이름에 하이픈을 허용하지 않으므로 `xTestId` 같은 이름을 쓰세요), AMQP는 메시지 헤더(`messageProperties.setHeader("x-test-id", testId)`)에서 같은 이름으로
 읽습니다. 빌드 플러그인으로 에이전트를 연결했다면
 `agentOptions`로 줍니다(Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`, Maven
 `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
@@ -421,8 +423,8 @@ JMS는 문자열 프로퍼티, AMQP는 메시지 헤더(`messageProperties.setHe
 - 사이드카에 `sharedBatches`가 있으면 그 테스트의 `.exec`에는 같은 배치에 있던 다른 테스트의 레코드 처리분이
   함께 들어 있습니다. 값이 섞인 배치였다면 받은 테스트가 하나뿐이어도 오릅니다.
 - JVM 종료 시 로그의 `[pjacoco] summary:` 줄에서 `mixedBatches`는 진행 중인 테스트가 함께 받은 섞인 배치의 수,
-  `unsafeTestKeys`는 경로처럼 생긴 값의 수, `rejected`는 진행 중이 아니어서 거부된 값의 수입니다. 경로처럼 생긴
-  값은 경고 줄 없이 이 숫자로만 드러납니다.
+  `unsafeTestKeys`는 경로처럼 생긴 값의 수, `rejected`는 진행 중이 아니어서 거부된 값의 수입니다. 거부된 값은
+  경고 줄로도 나옵니다(종류마다 20줄까지).
 - 표에서 귀속하지 않는다고 한 처리분은, 그 순간 진행 중인 테스트가 하나뿐이면 그 테스트 사이드카의
   `droppedProbes`로 집계될 수 있습니다([범위](#범위)의 배경 스레드 항목과 같은 규칙).
 - `autoRegister=true`에서는 `start`되지 않은 값과 이미 `stop`된 값도 새 테스트로 만들어져 함께 받습니다.
@@ -431,7 +433,9 @@ JMS는 문자열 프로퍼티, AMQP는 메시지 헤더(`messageProperties.setHe
   수로). 컨슈머 하나가 여러 파티션을 읽으면 한 번의 poll에 여러 파티션의 레코드가 섞여 옵니다.
 - 확인한 구성: Spring Kafka 3.2의 `@KafkaListener` 배치 리스너(`List<ConsumerRecord>`, `ConsumerRecords`)와
   Spring AMQP의 배치 `@RabbitListener`(`List<Message>`). 브로커는 내장 브로커(EmbeddedKafka)와 별도 프로세스
-  (Kafka 3.9, RabbitMQ 4), 리스너는 테스트 JVM 안과 별도 JVM 양쪽입니다. 위 표의 다섯 행을 모두 확인했습니다.
+  (Kafka 3.9, RabbitMQ 4), 리스너는 테스트 JVM 안과 별도 JVM 양쪽입니다. 위 표의 다섯 행을 모두 확인했습니다. 레코드 19,200건을 컨슈머
+  4개가 처리하는 부하와 JMS(ActiveMQ) 메시지 2,560건을 리스너 8개가 처리하는 부하에서도 테스트 128개의 귀속이
+  기대와 같았습니다.
 
 ## 스케줄 실행의 테스트별 귀속
 
@@ -468,20 +472,13 @@ void 만료된_주문은_야간_잡이_취소한다() {
 
 테스트킷 없이 쓰는 경우에는 `POST /__coverage__/test/start?testId=…&scheduled=true`(블랙박스) 또는
 `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)`(인-프로세스, `activate` 뒤)로 표시합니다.
-`scheduled` 값은 `true`만 인식합니다.
+`scheduled` 값은 `true`나 `false`여야 하며, 다른 값이면 `400`이고 테스트가 시작되지 않습니다.
 
-**JUnit 4.** 표시용 애너테이션이 없습니다. 구성에 맞는 방법 하나를 씁니다.
+**JUnit 4.** `pjacoco-testkit-junit4`의 `@io.pjacoco.testkit.junit4.CoversScheduled`를 메서드나 클래스에 붙입니다. 에이전트의
+JUnit 4 자동 처리(기본값, 룰 불필요), `PjacocoInProcessRule`, `PjacocoRule` 모두 이 표시를 봅니다.
 
-- **앱이 테스트 JVM 안에서 뜨는 경우(에이전트의 JUnit 4 자동 처리, 기본값):** `@Before`에서
-  `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)`를 부릅니다. testId는 `<클래스 전체 이름>#<메서드 이름>`
-  입니다. 이 클래스는 `dev.testseam.pjacoco:pjacoco-agent`에 있으므로 컴파일 전용 의존성(`testCompileOnly`)으로 더합니다.
-- **테스트의 시작과 끝을 `Pjacoco.start`/`Pjacoco.stop`으로 직접 부르는 경우:** 시작을
-  `io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)`로 바꿉니다(`pjacoco-testkit`).
-- **테스트를 가릴 필요가 없으면:** `scheduleAttribution=all`. `@Rule PjacocoRule`에는 표시하는 방법이 없으므로
-  룰을 쓰는 스위트도 이 옵션을 씁니다.
-
-`Pjacoco.start(…, true)`를 JUnit 4 자동 처리나 `PjacocoRule`에 덧붙여 부르지 마세요. 같은 testId를 다시 시작한
-것으로 처리되어(`retry overwrite` 경고) 테스트 자신의 커버리지가 빠집니다.
+`Pjacoco.start(…, true)`를 자동 처리나 룰에 덧붙여 부르지 마세요. 같은 testId를 다시 시작한 것으로 처리되어
+(`retry overwrite` 경고) 테스트 자신의 커버리지가 빠집니다.
 
 에이전트에 `scheduleCapture=true`가 없으면 위 표시는 아무 일도 하지 않습니다. 이때 에이전트가 도는 JVM의
 로그에 `[pjacoco][WARN] … scheduleCapture=true …` 경고가 한 번 나옵니다(별도 서버 구성이면 서버 로그). 표시한
@@ -535,7 +532,7 @@ coverage/_scheduled/
 
 - **제어 평면 / 인-프로세스** (에이전트가 테스트의 시작·끝을 아는 경우): 테스트가 stop될 때 에이전트가
   바로 합칩니다. 사이드카의 `scheduledRuns`(테스트 구간과 겹친 색인 구간 수)·`scheduledShapes`(그 모양 수)로
-  확인합니다. 종료 로그 요약 줄의 `scheduledRuns`는 단위가 달라 실행 횟수이고, `scheduledRunsMerged`는
+  확인합니다. 종료 로그 요약 줄의 `scheduledExecutions`는 실행 횟수이고, `scheduledRunsMerged`는
   테스트들에 합친 구간 수의 합입니다. 겹친 실행이 없고 테스트 자신의 커버리지와 그 테스트에 집계된
   `droppedProbes`도 없으면 `.exec`와 사이드카는 만들어지지 않습니다.
 - **trace 모드 / 여러 서비스** (에이전트가 테스트 경계를 모르는 경우): 테스트킷이 테스트의 시간 구간을
@@ -550,7 +547,8 @@ coverage/_scheduled/
 
   `pjacoco.test-windows`는 테스트 JVM의 시스템 프로퍼티입니다. 테스트킷은 스케줄을 받겠다고 표시한 테스트만
   그 디렉터리의 `windows-<pid>-<nonce>.tsv`에 기록합니다(시각은 epoch 밀리초). 병합 CLI는 파일에 있는 구간을
-  모두 합치므로, 리포트 시점 병합에는 `scheduleAttribution`이 적용되지 않습니다.
+  모두 합치므로, 리포트 시점 병합에는 `scheduleAttribution`이 적용되지 않습니다. 색인이나 모양 exec
+  일부를 읽지 못하면 나머지를 모두 합친 뒤 종료 코드 `3`으로 끝납니다.
 
 **알아 둘 한계.**
 

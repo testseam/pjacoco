@@ -363,6 +363,16 @@ public void close()
   `PJACOCO_MAVEN_REPO_LOCAL`로 격리 설치. CI `install-local` 작업이 이 경로를 돌린다.
 - README(한·영) 정정: 설계 13.8 ③.
 
+### 과제 19: 남은 항목 (2026-12-23 추가, 설계 14장)
+
+**REQ-IDs:** BSA-REQ-007, 025, 026, 027, 030, 033, 043
+
+- 테스트 먼저: 각 요구사항의 테스트(명세 7절), `030-12`·`030-13`.
+- 구현: `ProbeRuntimes`, `RunNotifierAdvice`, 테스트킷 JUnit 4의 `CoversScheduled`, `SessionSpan`, `TraceMergeMain`의
+  종료 코드 3, `ControlEndpoint`·`TestStoreRegistry`·`Metrics`.
+- 테스트 환경: 기능 테스트의 저장소, 분산 E2E의 compose 프로젝트, CI 미러.
+- 확인: 과제 17의 회귀, 실제 LogManager·Tomcat·Kafka·JMS 부하(명세 "남은 항목 확인").
+
 ## 순서와 의존
 
 ```

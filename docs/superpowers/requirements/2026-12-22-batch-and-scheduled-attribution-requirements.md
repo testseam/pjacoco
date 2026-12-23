@@ -9,8 +9,9 @@
 
 요구사항은 처음에 설계 문서 3장의 표로만 있었고, 구현이 끝난 뒤(2026-12-22) 스펙 준수 리뷰에서 따로 된
 명세가 없다는 지적을 받아 이 문서로 옮겼다. REQ-ID는 설계 3장의 `BSA-REQ-0XX`를 그대로 쓴다. 번호가
-비어 있는 곳(007~009, 019 등)은 처음부터 쓰지 않은 번호다. `BSA-REQ-018`은 이 문서를 리뷰하면서 추가했다.
+비어 있는 곳(008, 009, 019 등)은 처음부터 쓰지 않은 번호다. `BSA-REQ-018`은 이 문서를 리뷰하면서 추가했다.
 `BSA-REQ-023`·`024`와 `BSA-REQ-050`~`052`는 2026-12-23 독푸딩과 그 리뷰에서 드러난 문제로 추가했다(설계 13장).
+`BSA-REQ-007`·`025`~`027`·`033`·`043`은 같은 날 남은 항목을 처리하면서 추가했다(설계 14장).
 설계 3장의 표와 이 문서가 다르면 이 문서가 기준이다.
 
 한 요구사항이 여러 동작을 묶고 있는 곳이 있다(예: BSA-REQ-021). ID를 쪼개지 않고 수용기준에 번호를 붙여
@@ -95,7 +96,7 @@
     돌아간다. [`MessagingBatchAdviceTest#exitAfterAListenerFailureStillMergesAndRestores`]
   - 003-4: Given 같은 클래스의 probe가 이미 있는 store, When 병합하면, Then OR된다(빈 store면 그대로 들어간다).
     [`TestStoreMergeTest#overlappingClassIsOred`, `#mergeIntoEmptyStore`]
-  - 003-5: Given 실행 요약 줄, When 출력하면, Then 새 카운터(`mixedBatches`, `scheduledRuns`, `scheduledShapes`,
+  - 003-5: Given 실행 요약 줄, When 출력하면, Then 새 카운터(`mixedBatches`, `scheduledExecutions`, `scheduledShapes`,
     `scheduledShapeOverflow`, `scheduledRunsMerged`)가 끝에 붙고 기존 키의 이름과 순서는 그대로다.
     [`MetricsTest#summaryAppendsBatchAndScheduleCounters`]
   - 003-6: Given 섞인 배치를 처리하는 동안 대상 테스트의 store가 닫히지 않은 채 교체된 경우(테스트 재시도),
@@ -478,10 +479,13 @@
   - 030-11: Given 일찍 시작해 오래 이어진 구간과 짧은 구간 수백 개가 순서 없이 섞인 색인, When 병합하면, Then
     정렬·탐색으로 바꾼 뒤에도 겹치는 구간을 빠짐없이 찾는다.
     [`ScheduledWindowMergerTest#aLongEarlyIntervalIsFoundAmongManyShortOnes`]
+  - 030-12: Given 읽을 수 없는 색인 세그먼트 하나와 정상 세그먼트 둘, When 병합하면, Then 정상 세그먼트의 모양은
+    병합되고 읽지 못한 세그먼트 수를 센다. [`ScheduledWindowMergerTest#anUnreadableIndexSegmentDoesNotStopTheOthers`]
+  - 030-14: Given 쓸 수 없는 테스트 exec 하나, When CLI를 실행하면, Then 나머지 테스트는 쓰고 종료 코드는 1이다.
+    [`TraceMergeMainTest#anUnwritableTestExecIsExitCode1`]
+  - 030-13: Given 색인을 읽을 수 없는 서비스와 정상 서비스, When CLI를 실행하면, Then 정상 서비스는 병합되고 종료 코드는
+    3이다. 읽지 못한 것이 없으면 0이다. [`TraceMergeMainTest#unreadableScheduledCoverageIsExitCode3`]
 - 검증 레벨: Forked E2E(030-1), Unit(CLI `run` 진입점 포함)
-- 알아 둘 것(2026-12-23 문서 리뷰에서 지적, 고치지 않음): 색인 세그먼트(`runs-*.tsv`) 파일 자체를 읽지 못하면
-  그 서비스의 스케줄 병합은 통째로 빠지고 `scheduled-run merge failed for service '…'` 경고만 남는다. 다른 서비스와
-  trace 병합은 계속되고 종료 코드는 0이다. 세그먼트 단위로 건너뛰고 종료 코드로 알릴지는 정하지 않았다(설계 13.6).
 - 테스트로 고정하지 않은 것: 건너뛴 개수가 CLI의 요약 줄에 찍히는 것(개수 자체는 030-8·030-10·031이
   확인한다), 그리고 큰 색인에서의 소요 시간(시간을 단언하는 테스트는 실행 환경에 따라 흔들려서 넣지 않았다.
   030-11은 결과가 맞는지만 본다).
@@ -728,14 +732,88 @@ BSA-REQ-024는 이 절을 리뷰하면서 추가했다(같은 종류의 조용�
 - 테스트로 고정하지 않은 것: 실제 `mvn` 실행에서 빌드가 실패로 끝나는 것. goal의 `execute()`가 던지는 것까지를
   본다(052-10). Maven이 `MojoExecutionException`을 빌드 실패로 다루는 것은 Maven의 동작이다.
 
+### 7. 남은 항목 (2026-12-23 추가)
+
+#### BSA-REQ-007 — 거부한 테스트 키의 경고
+
+- 유형: Functional / 우선순위: Must
+- 설명: 밖에서 온 테스트 키를 거부하면 무엇이 왜 거부됐는지 한 줄 경고한다(종류마다 20줄까지). 키는 제어 문자를
+  바꾸고 120자까지만 찍는다. 귀속과 `unsafeTestKeys`·`rejected` 집계는 그대로다.
+- 수용기준:
+  - 007-1: Given 경로처럼 생긴 키(줄바꿈 포함)를 실은 메시지와 배치, When 리스너가 불리면, Then 각각 한 줄씩 경고가
+    남고 키의 줄바꿈이 로그 줄을 나누지 않는다. [`RefusedKeyWarningTest#aPathLikeKeyIsReported`]
+  - 007-2: Given 이미 끝난 테스트의 키, When 메시지가 오면, Then "시작하지 않았거나 이미 끝났다"는 경고가 남는다.
+    [`RefusedKeyWarningTest#aKeyWithoutARunningTestIsReported`]
+- 검증 레벨: Unit
+
+#### BSA-REQ-025 — `scheduled` 값 검사
+
+- 유형: Functional / 우선순위: Must
+- 수용기준:
+  - 025-1: Given `scheduled`가 `true`/`false`(대소문자 무관)가 아닌 `start` 요청, When 보내면, Then 400이고 테스트가
+    시작되지 않는다. 값이 `true`이면 표시되고, 없으면 이전과 같다.
+    [`ControlEndpointTest#anUnknownScheduledValueIs400AndStartsNothing`]
+- 검증 레벨: Unit(실제 HTTP)
+
+#### BSA-REQ-026 — JUnit 4의 스케줄 표시
+
+- 유형: Functional / 우선순위: Must
+- 설명: `io.pjacoco.testkit.junit4.CoversScheduled`를 메서드·클래스·상위 클래스·바깥 클래스에 붙인 JUnit 4 테스트는
+  스케줄 커버리지를 받는다. `PjacocoRule`, `PjacocoInProcessRule`, 에이전트의 자동 처리가 모두 이 표시를 본다.
+- 수용기준:
+  - 026-1: Given `PjacocoRule`과 네 위치의 표시, When 테스트가 시작되면, Then `start` 요청에 `scheduled=true`가 있고
+    표시 없는 테스트에는 없다. [`PjacocoRuleTest#aMarkedTestIsStartedWithScheduled`]
+  - 026-2: Given `PjacocoInProcessRule`, When 표시한 테스트가 시작되면, Then activate 뒤에 claimScheduled를 부른다. 표시
+    없는 테스트는 부르지 않는다. [`PjacocoInProcessScheduledClaimTest` 2건]
+  - 026-4: Given 에이전트의 자동 처리와 네 위치의 표시, When 테스트가 시작되면, Then 표시한 테스트만 표시된다.
+    [`RunLeafAdviceTest#theMarkIsFoundInAllFourPlaces`]
+  - 026-3: Given 룰 없는 소비자 빌드와 실제 에이전트, When 표시한 테스트가 돌면, Then 표시가 에이전트에 닿는다(캡처를
+    끈 에이전트의 BSA-REQ-023 경고로 확인).
+    [`PjacocoJUnit4InProcessFunctionalTest#zeroTouchReportsResultsAndHonoursTheScheduledMark`]
+- 검증 레벨: 기능 테스트, Unit
+
+#### BSA-REQ-027 — JUnit 4 자동 처리의 결과
+
+- 유형: Functional / 우선순위: Should
+- 수용기준:
+  - 027-1: Given 룰 없는 JUnit 4 테스트(통과·실패·가정 실패), When 끝나면, Then 사이드카 `result`가 각각 `passed`·
+    `failed`·`skipped`다(이전에는 모두 `unknown`). [`PjacocoJUnit4InProcessFunctionalTest`의 같은 테스트]
+  - 027-2: Given 테스트 안에서 JUnit을 다시 돌려 실패를 확인하는 통과 테스트, When 끝나면, Then `result`는 `passed`다.
+    [`RunLeafAdviceTest#anInnerFailureIsNotTheOuterResult`, 위 기능 테스트의 `runsAnInvalidClass`]
+- 검증 레벨: 기능 테스트
+
+#### BSA-REQ-033 — 병합 exec의 세션 시각
+
+- 유형: Functional / 우선순위: Should
+- 수용기준:
+  - 033-1: Given 시각이 다른 trace exec 둘, When 한 테스트로 병합하면, Then 세션이 가장 이른 시작부터 가장 늦은 끝까지다.
+    [`TraceMergeMainTest#theMergedSessionSpansItsInputs`]
+  - 033-2: Given 테스트의 구간들, When 스케줄 커버리지를 병합하면, Then 세션이 그 구간들과 이미 있던 세션을 덮는다.
+    [`ScheduledWindowMergerTest#theSessionCoversTheWindows`]
+- 검증 레벨: Unit
+
+#### BSA-REQ-043 — 앱의 로깅 구성과 무관한 계측
+
+- 유형: Non-functional / 우선순위: Must
+- 설명: 계측된 클래스의 초기화는 앱이 `java.util.logging`을 어떻게 구성하든 실패하지 않는다. JDK 클래스를 통로로 쓸 수
+  없는 JVM에서만 이전 방식으로 돌아가고 그 사실을 경고한다.
+- 수용기준:
+  - 043-1: Given 실제 에이전트를 붙인 자식 JVM, When 레벨 초기화, `LogManager.reset()`, 둘 다, 로거를 받지 않는
+    LogManager, 컨텍스트 로더별 LogManager, 기본 LogManager에서 클래스를 처음 쓰면, Then 앱이 정상 종료하고 그 클래스가
+    커버리지에 있으며 경고가 없다. [`LoggingConfigForkedE2E` 6건]
+  - 043-2: Given `Instrumentation` 없이 시작, When 런타임을 만들면, Then 이전 방식이 시작되고 경고가 있다.
+    [`ProbeRuntimesTest#withoutAUsableJdkClassTheLoggerRuntimeIsStartedAndReported`]
+- 검증 레벨: Forked E2E, Unit
+
 ## 추적 매트릭스
 
 - 테스트는 `@DisplayName`의 `BSA-REQ-0XX:`로 찾는다. 한 테스트가 여러 요구사항을 검증하면
   `BSA-REQ-0AA/0BB:`로 적고, 아래 건수에는 각 요구사항에 한 번씩 센다.
 - 테스트 위치: `agent/src/test`(Unit), `agent/src/integrationTest`(Integration, 그리고 `@Tag("e2e")`가 붙은
   Forked E2E), `agent/src/otelE2e`(OTel Forked E2E), `testkit-core/src/test`, `testkit-junit5/src/test`,
-  `gradle-plugin/src/test`(BSA-REQ-050·052), `maven-plugin/src/test`(BSA-REQ-051·052).
-  플러그인 쪽은 `./gradlew :gradle-plugin:test`와 `mvn -f maven-plugin/pom.xml test`로 돌린다.
+  `gradle-plugin/src/test`(BSA-REQ-026·027·050·052), `maven-plugin/src/test`(BSA-REQ-051·052),
+  `testkit-junit4/src/test`(BSA-REQ-026).
+  플러그인과 JUnit 4 쪽은 `./gradlew :gradle-plugin:test :testkit-junit4:test`와 `mvn -f maven-plugin/pom.xml test`로 돌린다.
 - 다시 돌리는 명령:
   `./gradlew :agent:test :agent:integrationTest :agent:e2eTest :agent:otelWeaveE2e :testkit-core:test :testkit-junit5:test`.
   `BatchAndScheduleForkedE2E`는 `:agent:e2eTest`에서, `ScheduledRunOtelE2E`는 `:agent:otelWeaveE2e`에서 돈다.
@@ -748,6 +826,7 @@ BSA-REQ-024는 이 절을 리뷰하면서 추가했다(같은 종류의 조용�
 | BSA-REQ-004 | 귀속하지 않는 배치 | `MessagingBatchAdviceTest` (3) | Unit | 🟢 green |
 | BSA-REQ-005 | 공유 귀속 중의 테스트 종료 | `MessagingBatchAdviceTest` (2), `TestStoreMergeTest` (1), `EvictionDuringSharedBatchTest` (2), `SharedBatchEndVersusCloseTest` (2) | Unit | 🟢 green |
 | BSA-REQ-006 | 중첩된 배치 리스너 | `MessagingBatchAdviceTest` (1) | Unit | 🟢 green |
+| BSA-REQ-007 | 거부한 테스트 키의 경고 | `RefusedKeyWarningTest` (2) | Unit | 🟢 green |
 | BSA-REQ-010 | 스케줄 진입점 위빙 | `ScheduleWeaveIT` (6), `AgentOptionsScheduleTest` (1) | Integration, Unit | 🟢 green |
 | BSA-REQ-011 | 실행 전용 store를 만드는 조건 | `ScheduleWeaveIT` (4), `ScheduledRunRecorderTest` (6) | Integration, Unit | 🟢 green |
 | BSA-REQ-012 | 레지스트리에 부담을 주지 않음 | `ScheduledRunRecorderTest` (2), `ScheduleWeaveIT` (1) | Unit, Integration | 🟢 green |
@@ -762,17 +841,22 @@ BSA-REQ-024는 이 절을 리뷰하면서 추가했다(같은 종류의 조용�
 | BSA-REQ-022 | 사이드카 기록 | `ScheduledAttributionTest` (1), `ExecWriterAttributionFieldsTest` (2), `MetricsTest` (1) | Unit | 🟢 green |
 | BSA-REQ-023 | 캡처가 꺼진 에이전트에서 표시하면 경고 | `BatchAndScheduleForkedE2E` (2), `ScheduledClaimWithoutCaptureTest` (4), `ControlEndpointTest` (1) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-024 | 캡처 없이 준 스케줄 옵션 경고 | `AgentOptionsScheduleTest` (3) | Unit | 🟢 green |
-| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (4), `ScheduledWindowMergerTest` (12) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-025 | `scheduled` 값 검사 | `ControlEndpointTest` (1) | Unit | 🟢 green |
+| BSA-REQ-026 | JUnit 4의 스케줄 표시 | `PjacocoJUnit4InProcessFunctionalTest` (1), `PjacocoRuleTest` (1), `PjacocoInProcessScheduledClaimTest` (2), `RunLeafAdviceTest` (1) | 기능 테스트, Unit | 🟢 green |
+| BSA-REQ-027 | JUnit 4 자동 처리의 결과 | `PjacocoJUnit4InProcessFunctionalTest` (1), `RunLeafAdviceTest` (1) | 기능 테스트, Unit | 🟢 green |
+| BSA-REQ-030 | 병합 CLI의 시간 구간 병합 | `BatchAndScheduleForkedE2E` (1), `TraceMergeMainTest` (6), `ScheduledWindowMergerTest` (13) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-031 | 병합 CLI의 경로 안전 | `ScheduledWindowMergerTest` (2) | Unit | 🟢 green |
 | BSA-REQ-032 | 테스트킷의 테스트 구간 기록 | `BatchAndScheduleForkedE2E` (1), `PjacocoWindowsTest` (5) | Forked E2E, Unit | 🟢 green |
+| BSA-REQ-033 | 병합 exec의 세션 시각 | `TraceMergeMainTest` (1), `ScheduledWindowMergerTest` (1) | Unit | 🟢 green |
 | BSA-REQ-040 | 기본 설정에서 기존 동작 유지 | `BatchAndScheduleForkedE2E` (1), `ScheduledAttributionTest` (1), 전체 회귀 | Forked E2E, 회귀, Unit | 🟢 green |
 | BSA-REQ-041 | 애플리케이션으로 예외를 던지지 않음 | `ScheduleWeaveFailuresTest` (4), `ScheduleAdviceNamesTest` (3), `MessagingBatchAdviceTest` (1), `ScheduledRunRecorderTest` (1) | Unit | 🟢 green |
 | BSA-REQ-042 | 구버전 에이전트와의 호환 | `InProcessBridgeTest` (4) | Unit | 🟢 green |
+| BSA-REQ-043 | 앱의 로깅 구성과 무관한 계측 | `LoggingConfigForkedE2E` (6), `ProbeRuntimesTest` (1) | Forked E2E, Unit | 🟢 green |
 | BSA-REQ-050 | Gradle 플러그인의 에이전트 옵션 전달 | `PjacocoAgentOptionsFunctionalTest` (3), `PjacocoArgsTest` (2), `PjacocoPluginTest` (2) | 기능 테스트, Unit | 🟢 green |
 | BSA-REQ-051 | Maven 플러그인의 에이전트 옵션 전달 | `PrepareAgentOptionsTest` (3), CI `maven-sample` 확인 단계 | 샘플 E2E, Unit | 🟢 green |
 | BSA-REQ-052 | 받지 않는 옵션 이름과 값 | `PjacocoAgentOptionsFunctionalTest` (1), `PjacocoArgsTest` (4), `PjacocoPluginTest` (1), `PrepareAgentOptionsTest` (5) | 기능 테스트, Unit | 🟢 green |
 
-Coverage: 29/29 green (100%) — 대상: Must 29건. Should/Could/Won't 없음, 연기한 항목 없음.
+Coverage: 35/35 green (100%) — 대상: Must 33건, Should 2건. Could/Won't 없음, 연기한 항목 없음.
 수용기준 단위로는 위 목록의 모든 기준에 테스트가 적혀 있고, 테스트로 고정하지 않은 부분은 각 요구사항의 "테스트로
 고정하지 않은 것"에 이유와 함께 적었다.
 
@@ -884,6 +968,20 @@ OpenTelemetry javaagent, Maven 플러그인으로 스케줄 캡처를 켜서 쓰
 
 해 보지 않은 것: Quartz 2.5·Spring 7.1 조합의 재확인, 트레이서와 함께, JMS, `BatchingRabbitTemplate`,
 `max.poll.records`로 poll이 나뉘는 경우, 큰 배치와 동시 부하, JUnit 4 블랙박스(`PjacocoRule` + 별도 서버).
+
+### 남은 항목 확인 (2026-12-23)
+
+실제 제품과 부하로 확인한 것. 자동 테스트가 아니므로 매트릭스에는 넣지 않는다. 3.0.0은 Maven Central의 릴리스 jar다.
+
+| 구성 | 3.0.0 | 이 변경 |
+|---|---|---|
+| 독립 실행 Tomcat 9.0.98(`catalina.sh`, JULI), JDK 17 | 웹앱 요청이 HTTP 500(`ClassCastException`) | 200, 테스트의 `classCount` 2 |
+| Tomcat JULI 9.0.98 / JBoss LogManager 2.1.19 / Log4j JUL 브리지 2.24.3, JDK 8·17 | 모두 초기화 실패 | 모두 정상 |
+| JDK 8·11·17·21·23 × 로깅 구성 3종, 그리고 원본 JaCoCo 에이전트 0.8.12를 앞·뒤에 함께 부착 | 안 돌림 | 25조합 정상, 경고 없음 |
+| Kafka 배치 부하: 레코드 19,200건, 컨슈머 4개, 호출 116번(최대 170건), 테스트 64개 | 해당 없음 | 테스트별 클래스 집합이 배치 기록에서 계산한 기대값과 64/64 일치 |
+| JMS(ActiveMQ 6, `@JmsListener` 8개), 메시지 2,560건, 테스트 64개 | 안 돌림 | 64/64가 자기 클래스만 받음 |
+| Quartz + OpenTelemetry javaagent 2.11.0 | 해당 없음 | 표시한 테스트만 `scheduledRuns` 5 |
+| JUnit 4 `@CoversScheduled`: 자동 처리 / `PjacocoRule` | 해당 없음 | 표시한 테스트만 `scheduledRuns` 2 |
 
 ## 요구사항으로 올리지 않은 것
 

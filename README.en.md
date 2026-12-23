@@ -185,13 +185,15 @@ class OwnerBlackBoxIT {
 > resolves straight from Maven Central and the Gradle Plugin Portal (no local install needed) —
 > publishing procedure and validation: [`docs/PUBLISHING.md`](docs/PUBLISHING.md).
 
-> ⚠️ **Known problem up to v3.0.0.** When the application raises the root level of `java.util.logging` above
-> INFO (for example Spring Boot with `logging.level.root=WARN`), the classes used for the first time after
-> that fail to initialize with `ClassCastException: java.lang.Long cannot be cast to [Z` in `$jacocoInit`. Seen
-> with a Spring Boot application in a Gradle test task. Fixed in the release after v3.0.0. On earlier versions,
-> adding `logging.level.jacoco-runtime=TRACE` avoids it. The fix does not apply in a JVM whose
-> `java.util.logging.manager` was replaced (JBoss LogManager, the Log4j JUL bridge); the agent warns about
-> that when it starts.
+> ⚠️ **Known problem up to v3.0.0: an application can break once the agent is attached.** Classes fail to
+> initialize on first use with `ClassCastException: java.lang.Long cannot be cast to [Z` in `$jacocoInit`, because
+> the agent handed data over through `java.util.logging`. Seen with the set-ups below; fixed in the release
+> after v3.0.0.
+>
+> - standalone Tomcat (`catalina.sh`): requests to the web application end in HTTP 500
+> - a JVM whose `java.util.logging.manager` is JBoss LogManager or the Log4j JUL bridge
+> - a Spring Boot application with a root log level above INFO (`logging.level.root=WARN`) in a Gradle test
+>   task; adding `logging.level.jacoco-runtime=TRACE` avoids this one
 
 ## In-process per-test coverage (no servlet boundary)
 
@@ -411,7 +413,8 @@ ProducerRecord<String, String> record = new ProducerRecord<>("orders", key, valu
 record.headers().add("x-test-id", testId.getBytes(StandardCharsets.UTF_8));   // a Kafka header value is UTF-8 bytes
 ```
 
-For JMS the name is read as a string property, for AMQP as a message header
+For JMS the name is read as a string property (the JMS specification does not allow a hyphen in a property
+name, so use one like `xTestId`), for AMQP as a message header
 (`messageProperties.setHeader("x-test-id", testId)`). When a build plugin attaches
 the agent, pass the option through `agentOptions` (Gradle `pjacoco { agentOptions.put("testKeyHeader", "x-test-id") }`,
 Maven `<agentOptions><testKeyHeader>x-test-id</testKeyHeader></agentOptions>`).
@@ -433,7 +436,8 @@ the container factory).
   batch did. It goes up for a mixed batch even when only one test took it.
 - In the `[pjacoco] summary:` log line at JVM shutdown, `mixedBatches` counts the mixed batches that running
   tests shared, `unsafeTestKeys` the values that looked like a path, and `rejected` the values refused because
-  no such test was running. A path-like value shows up only in that number; there is no warning line.
+  no such test was running. Refused values also get a
+  warning line each (up to 20 per kind).
 - Work the table says goes to no test can still be counted as `droppedProbes` in the sidecar of a test, when
   that test is the only one running at that moment (the same rule as the background-thread item under
   [Scope](#scope)).
@@ -445,7 +449,8 @@ the container factory).
 - Checked with: Spring Kafka 3.2 `@KafkaListener` batch listeners (`List<ConsumerRecord>`, `ConsumerRecords`)
   and a Spring AMQP batch `@RabbitListener` (`List<Message>`); an embedded broker (EmbeddedKafka) and brokers
   in their own process (Kafka 3.9, RabbitMQ 4); the listener inside the test JVM and in a JVM of its own. All
-  five rows of the table were checked.
+  five rows of the table were checked. With 19,200 records on 4 consumers, and with 2,560
+  JMS (ActiveMQ) messages on 8 listeners, the attribution of 128 tests was exactly as expected.
 
 ## Per-test attribution of scheduled executions
 
@@ -482,22 +487,15 @@ void expiredOrdersAreCancelledByTheNightlyJob() {
 ```
 
 Without the testkit, mark the test with `POST /__coverage__/test/start?testId=…&scheduled=true` (black box)
-or `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` (in-process, after `activate`). Only the
-value `true` is recognized for `scheduled`.
+or `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` (in-process, after `activate`). `scheduled`
+must be `true` or `false`; any other value is answered with `400` and starts no test.
 
-**JUnit 4.** There is no marker annotation. Use the one way that fits your setup.
+**JUnit 4.** Put `@io.pjacoco.testkit.junit4.CoversScheduled` of `pjacoco-testkit-junit4` on a method or a class.
+The agent's automatic JUnit 4 handling (the default, no rule needed), `PjacocoInProcessRule` and `PjacocoRule`
+all honour it.
 
-- **Application started inside the test JVM (the agent's automatic JUnit 4 handling, the default):** call
-  `io.pjacoco.agent.api.CoverageControl.claimScheduled(testId)` in `@Before`. The testId is
-  `<fully qualified class name>#<method name>`. The class is in `dev.testseam.pjacoco:pjacoco-agent`; add it
-  as a compile-only dependency (`testCompileOnly`).
-- **You call `Pjacoco.start` / `Pjacoco.stop` yourself:** start with
-  `io.pjacoco.testkit.Pjacoco.start(testId, shardId, true)` instead (`pjacoco-testkit`).
-- **No need to tell tests apart:** `scheduleAttribution=all`. `@Rule PjacocoRule` has no way to mark a test, so
-  a suite that uses the rule takes this option too.
-
-Do not call `Pjacoco.start(…, true)` on top of the automatic JUnit 4 handling or of `PjacocoRule`. It is taken
-as a restart of the same testId (`retry overwrite` warning) and the test loses its own coverage.
+Do not call `Pjacoco.start(…, true)` on top of the automatic handling or of a rule. It is taken as a restart
+of the same testId (`retry overwrite` warning) and the test loses its own coverage.
 
 Without `scheduleCapture=true` on the agent the marks above do nothing. The agent then logs a
 `[pjacoco][WARN] … scheduleCapture=true …` warning once, in the JVM it runs in (the server's log when the
@@ -553,7 +551,7 @@ had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM sh
 
 - **Control plane / in-process** (the agent sees the test's start and end): the agent merges when the test
   stops. Check `scheduledRuns` (index intervals that overlap the test's window) and `scheduledShapes` (their
-  shapes) in the sidecar. `scheduledRuns` in the shutdown summary line has a different unit, the number of
+  shapes) in the sidecar. `scheduledExecutions` in the shutdown summary line is the number of
   executions; `scheduledRunsMerged` there is the sum of the intervals merged into tests. A test with no
   overlapping execution, no coverage of its own and no `droppedProbes` counted against it gets no `.exec` and
   no sidecar.
@@ -569,7 +567,8 @@ had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM sh
 
   `pjacoco.test-windows` is a system property of the test JVM. The testkit records only the tests marked as
   taking scheduled work, in `windows-<pid>-<nonce>.tsv` in that directory (times in epoch milliseconds). The
-  merge CLI merges every window in the files, so `scheduleAttribution` does not apply to the report-time merge.
+  merge CLI merges every window in the files, so `scheduleAttribution` does not apply to the report-time merge. If part
+  of the index or a shape exec cannot be read, everything else is merged and the exit code is `3`.
 
 **Limits to know.**
 
