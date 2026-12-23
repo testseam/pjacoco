@@ -28,13 +28,17 @@ FIXED_SPAN_ID="cccccccccccccccc"                     # 16-hex span
 DIARY_URL="http://localhost:8082/internal/diaries"
 TEST_ID="com.tainted.DiaryFlowE2E#publishesAcrossKafka"
 
+# A compose project of its own per run. The teardown is `down -v`: under the application's own project name it
+# would remove a developer's containers and data volumes of that project.
+COMPOSE_PROJECT="pjacoco-e2e-tainted-spring-$$"
+
 COV_ROOT=""; OVERLAY_FILE=""; MAP_FILE=""; OUT_DIR=""
 
 cleanup() {
     local ec=$?
     echo "[e2e] cleanup: tearing down Docker stack..."
     if [[ -n "${OVERLAY_FILE:-}" && -f "${OVERLAY_FILE}" ]]; then
-        docker compose -f "${TAINTED_SPRING_ROOT}/docker-compose.yml" -f "${OVERLAY_FILE}" down -v 2>/dev/null || true
+        docker compose -p "${COMPOSE_PROJECT}" -f "${TAINTED_SPRING_ROOT}/docker-compose.yml" -f "${OVERLAY_FILE}" down -v --remove-orphans --rmi local 2>/dev/null || true
         rm -f "${OVERLAY_FILE}"
     fi
     [[ -n "${COV_ROOT:-}" && -d "${COV_ROOT}" ]] && rm -rf "${COV_ROOT}"
@@ -66,7 +70,6 @@ mkdir -p "${COV_ROOT}/diary" "${COV_ROOT}/mindgraph"
 # --- Step 3: generate overlay (OTel agent FIRST, then pjacoco — GA-3 order) ---
 OVERLAY_FILE="$(mktemp -d)/docker-compose.pjacoco-otel-distributed.yml"
 cat > "${OVERLAY_FILE}" <<OVERLAY
-name: tainted-spring-platform
 services:
   diary:
     volumes:
@@ -102,7 +105,7 @@ echo "[e2e] Overlay: ${OVERLAY_FILE}"
 
 # --- Step 4: bring up diary→mindgraph subset + infra ---
 echo "[e2e] Starting tainted-spring (diary + mindgraph + kafka + postgres)..."
-docker compose -f "${TAINTED_SPRING_ROOT}/docker-compose.yml" -f "${OVERLAY_FILE}" \
+docker compose -p "${COMPOSE_PROJECT}" -f "${TAINTED_SPRING_ROOT}/docker-compose.yml" -f "${OVERLAY_FILE}" \
     up -d --build --wait zookeeper kafka postgres diary mindgraph
 echo "[e2e] Stack up."
 

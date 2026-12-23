@@ -141,8 +141,25 @@ public final class TestStoreRegistry {
             return lenientCreate(testId, source);
         }
         metrics.rejectedUnregistered.incrementAndGet();
-        log.warn("unregistered", "request for unregistered testId=" + testId + " (strict mode, not recorded)");
+        log.warn("unregistered", "no running test '" + printable(testId) + "' (never started, or already stopped);"
+                + " what was marked with it is not recorded");
         return null;
+    }
+
+    /** Reports a test key from outside that is not a plain file name and was therefore refused. */
+    public void warnUnsafeKey(String key) {
+        log.warn("unsafe-key", "refused the test key '" + printable(key) + "': it is not a plain file name (path"
+                + " separator, '..', control character or too long); what was marked with it is not recorded");
+    }
+
+    /** The key comes from outside: no line breaks or other control characters in the log, and not its full length. */
+    private static String printable(String key) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < key.length() && i < 120; i++) {
+            char c = key.charAt(i);
+            text.append(Character.isISOControl(c) ? '?' : c);
+        }
+        return key.length() > 120 ? text.append("...").toString() : text.toString();
     }
 
     /** Non-removing, side-effect-free lookup (for the empty-store guard in CoverageControl). */

@@ -233,7 +233,7 @@ class ScheduledRunRecorderTest {
         List<Path> execs = files("*.exec");
         assertEquals(2, execs.size(), execs.toString());
         assertEquals(2, r.shapeCount());
-        assertEquals(3L, metrics.scheduledRuns.get());
+        assertEquals(3L, metrics.scheduledExecutions.get());
         assertEquals(2L, metrics.scheduledShapes.get());
         for (Path exec : execs) {
             assertTrue(exec.getFileName().toString().startsWith(ScheduleNames.stem(JOB) + "-"), exec.toString());
@@ -250,7 +250,7 @@ class ScheduledRunRecorderTest {
         r.flushIndex();
         assertEquals(0, r.intervalCount());
         assertEquals(0, files("*").size());
-        assertEquals(0L, metrics.scheduledRuns.get());
+        assertEquals(0L, metrics.scheduledExecutions.get());
     }
 
     @Test
@@ -514,7 +514,7 @@ class ScheduledRunRecorderTest {
         r.end(run);
 
         assertEquals(1, r.intervalCount());
-        assertEquals(1L, metrics.scheduledRuns.get());
+        assertEquals(1L, metrics.scheduledExecutions.get());
         List<String> lines = indexLines();
         assertEquals(1, lines.size());
         assertTrue(lines.get(0).startsWith("1000\t1500\t"), lines.get(0));
@@ -561,7 +561,7 @@ class ScheduledRunRecorderTest {
         r.close();
 
         assertEquals(threads, r.shapeCount(), "one shape per job");
-        assertEquals((long) threads * perThread, metrics.scheduledRuns.get());
+        assertEquals((long) threads * perThread, metrics.scheduledExecutions.get());
         assertEquals(0, r.inFlightCount());
         try (Stream<Path> execs = Files.list(out.resolve(ScheduledRunRecorder.DIR))) {
             assertEquals(threads, execs.filter(p -> p.toString().endsWith(".exec")).count());

@@ -67,6 +67,10 @@ public final class ScheduledWindowMerger {
         public int unsafeNames;
         /** Shape execs named by the index that are missing or unreadable. */
         public int unreadableExecs;
+        /** Index segments that could not be read: the runs they list are missing from the result. */
+        public int unreadableIndexes;
+        /** Test execs that could not be written. */
+        public int writeFailures;
         /** Windows that reach behind what an index still covers ({@code #dropped-before}). */
         public int truncatedWindows;
     }
@@ -142,7 +146,17 @@ public final class ScheduledWindowMerger {
                 ScheduledRunRecorder.INDEX_PREFIX + "*" + ScheduledRunRecorder.INDEX_SUFFIX)) {
             for (Path index : ds) {
                 if (!Files.isRegularFile(index)) continue;
-                for (String line : Files.readAllLines(index, StandardCharsets.UTF_8)) {
+                List<String> lines;
+                try {
+                    lines = Files.readAllLines(index, StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    // One segment (deleted by a running service in the meantime, damaged, no permission)
+                    // must not cost the service its other segments. Counted, so the caller can tell.
+                    System.err.println("[pjacoco][WARN] skipping unreadable index " + index + ": " + e);
+                    result.unreadableIndexes++;
+                    continue;
+                }
+                for (String line : lines) {
                     if (line.isEmpty()) continue;
                     String[] parts = line.split("\t", 3);
                     if (line.startsWith("#")) {
@@ -184,7 +198,14 @@ public final class ScheduledWindowMerger {
 
         // testId -> exec names of the shapes that ran in any of its windows
         Map<String, Set<String>> byTest = new LinkedHashMap<String, Set<String>>();
+        Map<String, SessionSpan> spanOfTest = new LinkedHashMap<String, SessionSpan>();
         for (Window window : windows) {
+            SessionSpan sessionSpan = spanOfTest.get(window.testId);
+            if (sessionSpan == null) {
+                sessionSpan = new SessionSpan();
+                spanOfTest.put(window.testId, sessionSpan);
+            }
+            sessionSpan.add(window.start, window.end);
             long from = minus(window.start, slackMillis);
             long to = plus(window.end, slackMillis);
             if (droppedBefore > 0L && from <= droppedBefore) result.truncatedWindows++;
@@ -219,7 +240,14 @@ public final class ScheduledWindowMerger {
                 }
             }
             if (!added) continue;
-            write(target, testId, merged);
+            try {
+                write(target, merged,
+                        spanOfTest.get(testId).addAll(merged.getSessionInfoStore().getInfos()).named(testId));
+            } catch (IOException notWritten) {
+                System.err.println("[pjacoco] could not write " + target + ": " + notWritten);
+                result.writeFailures++;
+                continue;
+            }
             result.testsMerged++;
         }
     }
@@ -291,14 +319,14 @@ public final class ScheduledWindowMerger {
         return (a < 0L && b > 0L && difference > 0L) ? Long.MIN_VALUE : difference;
     }
 
-    private static void write(Path target, String testId, ExecFileLoader merged) throws IOException {
+    private static void write(Path target, ExecFileLoader merged, SessionInfo session) throws IOException {
         Files.createDirectories(target.getParent());
         Path tmp = target.resolveSibling("." + Long.toHexString(System.nanoTime()) + ".sched.tmp");
         try {
             try (OutputStream os = new BufferedOutputStream(Files.newOutputStream(tmp))) {
                 ExecutionDataWriter w = new ExecutionDataWriter(os);
                 SessionInfoStore sessions = new SessionInfoStore();
-                sessions.visitSessionInfo(new SessionInfo(testId, 0L, 0L));
+                sessions.visitSessionInfo(session);
                 sessions.accept(w);
                 merged.getExecutionDataStore().accept(w);
             }

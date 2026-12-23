@@ -64,16 +64,18 @@ public final class TraceCoverageMerger {
         if (byTestId.isEmpty()) return;
         Files.createDirectories(outputDir);
         for (Map.Entry<String, ExecFileLoader> e : byTestId.entrySet()) {
-            writeMerged(outputDir, e.getKey(), e.getValue().getExecutionDataStore());
+            writeMerged(outputDir, e.getKey(), e.getValue().getExecutionDataStore(),
+                    new SessionSpan().addAll(e.getValue().getSessionInfoStore().getInfos()).named(e.getKey()));
         }
     }
 
-    private static void writeMerged(Path dir, String testId, ExecutionDataStore store) throws Exception {
+    private static void writeMerged(Path dir, String testId, ExecutionDataStore store, SessionInfo session)
+            throws Exception {
         Path exec = dir.resolve(testId + ".exec");
         try (OutputStream os = new BufferedOutputStream(Files.newOutputStream(exec))) {
             ExecutionDataWriter w = new ExecutionDataWriter(os);
             SessionInfoStore sessions = new SessionInfoStore();
-            sessions.visitSessionInfo(new SessionInfo(testId, 0L, 0L));
+            sessions.visitSessionInfo(session);
             sessions.accept(w);
             store.accept(w);
         }

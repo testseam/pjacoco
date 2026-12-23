@@ -60,6 +60,7 @@ public final class MessagingAdvice {
             } else {
                 Metrics m = metrics;
                 if (m != null) m.unsafeTestKeys.incrementAndGet();
+                reg.warnUnsafeKey(value);
             }
             Object[] previous = new Object[] {CoverageContext.get(), Boolean.valueOf(CoverageContext.isPinned())};
             if (store != null) {
@@ -129,6 +130,7 @@ public final class MessagingAdvice {
                     unsafe = true;
                     Metrics m = metrics;
                     if (m != null) m.unsafeTestKeys.incrementAndGet();
+                    reg.warnUnsafeKey(key);
                 }
             }
             if (unsafe) {

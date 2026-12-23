@@ -353,4 +353,49 @@ class ScheduledWindowMergerTest {
         merge(svc, 0L, report, new Window("T", 2000L, 3000L));
         assertNotNull(probes(report.resolve("T.exec"), JOB_CLASS));
     }
+
+    @Test
+    @DisplayName("BSA-REQ-030: an index segment that cannot be read is skipped and counted; the others are merged")
+    void anUnreadableIndexSegmentDoesNotStopTheOthers() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-a", 1);
+        shape(svc, "job-c", 3);
+        index(svc, "runs-1-a-000000.tsv", "1000\t1100\tjob-a");
+        Files.write(svc.resolve("_scheduled/runs-1-a-000001.tsv"), new byte[] {(byte) 0xff, (byte) 0xfe, 0, '\n'});
+        index(svc, "runs-1-a-000002.tsv", "1200\t1300\tjob-c");
+        Path report = tmp.resolve("report/svc");
+
+        Result r = merge(svc, 0L, report, new Window("T", 1000L, 2000L));
+
+        boolean[] p = probes(report.resolve("T.exec"), JOB_CLASS);
+        assertTrue(p[1] && p[3], "both readable segments");
+        assertEquals(1, r.unreadableIndexes);
+        assertEquals(1, r.testsMerged);
+    }
+
+    @Test
+    @DisplayName("BSA-REQ-033: the merged exec's session covers the test's windows and what was there before")
+    void theSessionCoversTheWindows() throws Exception {
+        Path svc = tmp.resolve("svc");
+        shape(svc, "job-a", 1);
+        index(svc, "runs-1-a-000000.tsv", "1000\t9000\tjob-a");
+        Path report = tmp.resolve("report/svc");
+
+        merge(svc, 0L, report, new Window("New", 2000L, 3000L), new Window("New", 5000L, 6000L));
+        SessionInfo created = session(report.resolve("New.exec"));
+        assertEquals(2000L, created.getStartTimeStamp());
+        assertEquals(6000L, created.getDumpTimeStamp());
+
+        merge(svc, 0L, report, new Window("New", 1500L, 1600L));
+        SessionInfo extended = session(report.resolve("New.exec"));
+        assertEquals(1500L, extended.getStartTimeStamp());
+        assertEquals(6000L, extended.getDumpTimeStamp());
+    }
+
+    private static SessionInfo session(Path exec) throws Exception {
+        ExecFileLoader loader = new ExecFileLoader();
+        loader.load(exec.toFile());
+        assertEquals(1, loader.getSessionInfoStore().getInfos().size());
+        return loader.getSessionInfoStore().getInfos().get(0);
+    }
 }

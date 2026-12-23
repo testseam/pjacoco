@@ -35,6 +35,10 @@ OVERLAY_FILE=""
 MAP_FILE=""
 OUT_DIR=""
 
+# A compose project of its own per run. The teardown is `down -v`: under the application's own project name it
+# would remove a developer's containers and data volumes of that project.
+COMPOSE_PROJECT="pjacoco-e2e-legacy-tram-$$"
+
 # ---------------------------------------------------------------------------
 # Cleanup trap — always teardown Docker stack and temp files
 # ---------------------------------------------------------------------------
@@ -42,11 +46,11 @@ cleanup() {
     local exit_code=$?
     echo "[e2e] cleanup: tearing down Docker stack..."
     if [[ -n "${OVERLAY_FILE:-}" && -f "${OVERLAY_FILE}" ]]; then
-        docker compose \
+        docker compose -p "${COMPOSE_PROJECT}" \
             -f "${LEGACY_TRAM_ROOT}/docker-compose.yml" \
             -f "${LEGACY_TRAM_ROOT}/docker-compose.e2e.yml" \
             -f "${OVERLAY_FILE}" \
-            down -v 2>/dev/null || true
+            down -v --remove-orphans --rmi local 2>/dev/null || true
         rm -f "${OVERLAY_FILE}"
     fi
     if [[ -n "${COV_ROOT:-}" && -d "${COV_ROOT}" ]]; then
@@ -140,7 +144,7 @@ echo "[e2e] Overlay written: ${OVERLAY_FILE}"
 # Step 4 — Start stack (zookeeper, kafka, mysql, eventuate-cdc-service, services)
 # ---------------------------------------------------------------------------
 echo "[e2e] Starting legacy-tram stack..."
-docker compose \
+docker compose -p "${COMPOSE_PROJECT}" \
     -f "${LEGACY_TRAM_ROOT}/docker-compose.yml" \
     -f "${LEGACY_TRAM_ROOT}/docker-compose.e2e.yml" \
     -f "${OVERLAY_FILE}" \

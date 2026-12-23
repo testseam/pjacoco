@@ -122,13 +122,13 @@ class MetricsTest {
     void summaryAppendsBatchAndScheduleCounters() {
         Metrics m = new Metrics();
         m.mixedBatches.incrementAndGet();
-        m.scheduledRuns.addAndGet(5);
+        m.scheduledExecutions.addAndGet(5);
         m.scheduledShapes.addAndGet(2);
         m.scheduledShapeOverflow.incrementAndGet();
         m.scheduledRunsMerged.addAndGet(3);
 
         String s = m.summary();
-        assertTrue(s.endsWith(" unsafeTestKeys=0 mixedBatches=1 scheduledRuns=5 scheduledShapes=2"
+        assertTrue(s.endsWith(" unsafeTestKeys=0 mixedBatches=1 scheduledExecutions=5 scheduledShapes=2"
                 + " scheduledShapeOverflow=1 scheduledRunsMerged=3"), s);
         assertTrue(s.indexOf("completed=") < s.indexOf("ambiguousDrops="), s);
         assertTrue(s.indexOf("ambiguousDrops=") < s.indexOf("unsafeTestKeys="), s);
