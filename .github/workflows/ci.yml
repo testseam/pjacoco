@@ -141,6 +141,34 @@ jobs:
           grep -q '"commitSha":"maven-sample"' samples/maven-sample/target/pjacoco/manifest.json \
             || { echo "::error::<agentOptions> did not reach the agent (no commitSha in manifest.json)"; exit 1; }
 
+  # scripts/install-local.sh with a version: every artifact, the Maven plugin included, must be installed
+  # under that version, and the installed plugin must attach the agent of that version (it used to keep
+  # the pom.xml version and attach the released agent). Installs into a throwaway repository.
+  install-local:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17", cache: gradle }
+      - name: Install everything as 0.0.0-ci into a throwaway repository
+        run: PJACOCO_MAVEN_REPO_LOCAL="$RUNNER_TEMP/m2" ./scripts/install-local.sh 0.0.0-ci
+      - name: Assert the installed Maven plugin carries that version and names that agent
+        run: |
+          pom="$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-maven-plugin/0.0.0-ci/pjacoco-maven-plugin-0.0.0-ci.pom"
+          test -s "$pom" || { echo "::error::the Maven plugin was not installed as 0.0.0-ci"; exit 1; }
+          grep -q '<pjacoco.agent.version>0.0.0-ci</pjacoco.agent.version>' "$pom" \
+            || { echo "::error::the installed plugin POM does not name the 0.0.0-ci agent"; exit 1; }
+          test ! -e maven-plugin/.pom-install-local.xml || { echo "::error::the temporary POM was left behind"; exit 1; }
+      - name: Run the maven sample against that repository (plugin, testkit and agent all 0.0.0-ci)
+        run: |
+          mvn -B -Dmaven.repo.local="$RUNNER_TEMP/m2" -Dpjacoco.version=0.0.0-ci -f samples/maven-sample/pom.xml test
+          test -s samples/maven-sample/target/pjacoco/T1.exec \
+            || { echo "::error::maven-sample did not produce T1.exec with the locally installed artifacts"; exit 1; }
+          ls "$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-agent" | grep -qx '0.0.0-ci' \
+            || { echo "::error::the 0.0.0-ci agent is missing"; exit 1; }
+          test ! -d "$RUNNER_TEMP/m2/dev/testseam/pjacoco/pjacoco-agent/3.0.0" \
+            || { echo "::error::the sample pulled the released agent instead of the installed one"; exit 1; }
+
   mm-e2e:
     runs-on: ubuntu-latest
     steps:
