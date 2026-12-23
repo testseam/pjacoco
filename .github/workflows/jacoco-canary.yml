@@ -21,5 +21,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Prefer the Google mirror of Maven Central
+        run: |
+          mkdir -p ~/.gradle/init.d ~/.m2
+          cp .github/ci/central-mirror.init.gradle.kts ~/.gradle/init.d/
+          cp .github/ci/maven-settings.xml ~/.m2/settings.xml
       - name: Golden equivalence + e2e against JaCoCo ${{ matrix.jacoco }}
         run: ./gradlew -PjacocoVersion=${{ matrix.jacoco }} integrationTest e2eTest
