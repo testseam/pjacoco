@@ -33,6 +33,8 @@ public final class TestStoreRegistry {
     /** Set by the first test that claims scheduled coverage while nothing captures it (warned once). */
     private final java.util.concurrent.atomic.AtomicBoolean claimWithoutCaptureWarned =
             new java.util.concurrent.atomic.AtomicBoolean();
+    /** {@code emptyExec}: a stopped test that recorded nothing is written too (see {@link #writeEmptyTests}). */
+    private volatile boolean writeEmptyTests;
 
     private final ConcurrentHashMap<String, TestStore> stores = new ConcurrentHashMap<String, TestStore>();
     private final ConcurrentHashMap<String, Integer> retryCounts = new ConcurrentHashMap<String, Integer>();
@@ -92,6 +94,16 @@ public final class TestStoreRegistry {
         this.clock = clock;
         this.traceKeyAutoCreate = traceKeyAutoCreate;
         this.inFlightGuardMillis = inFlightGuardMillis;
+    }
+
+    /**
+     * {@code emptyExec}: whether a test that is stopped without having recorded a probe is written like
+     * any other (a header-only exec, a sidecar with {@code classCount} 0) instead of leaving no file.
+     * Off by default. It concerns a stop only ({@link #stop}, {@link #persistClosed},
+     * {@link #stopUnlessEmpty}); idle flushes, evictions and the shutdown dump are not affected.
+     */
+    public void writeEmptyTests(boolean on) {
+        this.writeEmptyTests = on;
     }
 
     /** Control-plane start: a fresh test lifecycle (a re-start of a known testId overwrites, as before). */
@@ -325,7 +337,7 @@ public final class TestStoreRegistry {
 
     /** Optional disk persist after close (exec + sidecar if configured). */
     public synchronized void persistClosed(StopResult closed, boolean writeExec, boolean writeSidecar) {
-        if (closed.wasEmpty()) {
+        if (closed.wasEmpty() && !writeEmptyTests) {
             return;
         }
         long stoppedAt = clock.getAsLong();
@@ -370,7 +382,8 @@ public final class TestStoreRegistry {
     }
 
     /** Race-safe stop: under the registry lock, remove then re-read droppedProbes; discard only a
-     *  truly empty store (no class probes AND no attributed drops), else flush so the loss is visible. */
+     *  truly empty store (no class probes AND no attributed drops), else flush so the loss is visible.
+     *  With {@code emptyExec} a truly empty store is flushed as well. */
     public synchronized void stopUnlessEmpty(String testId, String result) {
         TestStore s = stores.remove(testId);
         if (s == null) {
@@ -378,7 +391,7 @@ public final class TestStoreRegistry {
             return;
         }
         closing(s, true);
-        if (s.classCount() == 0 && s.droppedProbes() == 0) {
+        if (s.classCount() == 0 && s.droppedProbes() == 0 && !writeEmptyTests) {
             return;                                  // truly empty -> discard (no garbage file)
         }
         flush(s, result, "complete");

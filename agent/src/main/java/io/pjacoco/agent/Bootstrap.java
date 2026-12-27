@@ -69,6 +69,7 @@ public final class Bootstrap {
                 outDir, writer, metrics, log,
                 options.autoRegister(), options.maxStores(), clockSupplier,
                 options.traceKeyAutoCreate(), options.inFlightGuardMillis());
+        registry.writeEmptyTests(options.emptyExec());
 
         final TestIdMappingRegistry mapping = new TestIdMappingRegistry(options.maxTraceMappings());
 

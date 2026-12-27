@@ -589,6 +589,70 @@ had, and `scheduledShapeOverflow` in the `[pjacoco] summary:` log line at JVM sh
 
 Design and rationale (Korean): [`docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md`](docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md)
 
+## Tests that record nothing (`emptyExec`)
+
+If a test records no probe of instrumented code between `start` and `stop`, the agent by default writes
+neither its `.exec` nor its `.json`. A missing file alone does not say whether the test was measured and
+recorded nothing, or was not measured. With the agent option `emptyExec=true` such a test is written as
+well (not in v3.0.1; from the release after it).
+
+```bash
+java -javaagent:pjacoco-agent.jar=destdir=coverage,port=6310,includes=com.example.*,emptyExec=true \
+     -jar your-app.jar
+```
+
+With a build plugin, pass it through `agentOptions` (Gradle
+`pjacoco { agentOptions.put("emptyExec", "true") }`, Maven `<agentOptions><emptyExec>true</emptyExec></agentOptions>`).
+
+- `<testId>.exec` is a JaCoCo file with the one session of that test and no class data. `jacococli` and
+  `ExecFileLoader` read it like any other exec.
+- `<testId>.json` has `classCount` and `recordedProbes` 0 and no `droppedProbes`. A sidecar with `classCount` 0
+  that does have `droppedProbes` is not a test that recorded nothing but a test that lost coverage (the files
+  of such a test are written with or without the option).
+- A `keySource` of `control,baggage` or `control,header` means a request was bound to the test and recorded
+  no probe. Just `control` means no request or message was bound to the test at all. That covers these
+  cases: the test sent no request; the request carried no testId; a filter wrote the answer itself, so the
+  request reached no servlet; a tracer (OTel/Brave) is active, so the request was bound by its trace id and
+  not by the testId (a header named by `testKeyHeader` wins over the trace id). If a filter rejects with
+  `sendError` and the container dispatches again to an error page, that dispatch passes a servlet, so the
+  value can be `control,baggage`.
+- The answer to a binary stop (`format=binary`) stays 204. With `persist` on (the default) the `.exec` is
+  written to disk.
+- It also applies to tests on the in-process path (`PjacocoInProcessExtension`, JUnit 4 auto mode).
+- If a test that is started again under the same testId (a retry) records nothing this time, the files of
+  the earlier attempt are replaced by files that say so. Without the option the files of the earlier
+  attempt stay. A binary stop writes no sidecar, so a retry that ends with a binary stop replaces the
+  `.exec` only and leaves the `.json` of the earlier attempt.
+
+**Give each JVM its own output directory.** If two JVMs whose agents have `emptyExec=true` write to the same
+output directory and both receive `start`/`stop` for the same testId, the files of the JVM that ran none of
+that test's code replace the files the other JVM wrote. This applies to several services sharing one
+directory, and to a test JVM that carries the agent while the server is a separate process (the in-process
+extension ends the test under the same testId).
+
+A test that did send a request records nothing in these cases:
+
+| Case | What happens |
+|---|---|
+| Code that is not instrumented answers | A framework filter's 401/403 (Spring Security), a 400 from request conversion, a 405, a 404 for an unknown path, an actuator endpoint. Only code outside `includes` ran. |
+| The handler throws on its first line | JaCoCo puts no probe before the first line of a method. An exception on the first line leaves no probe of that method recorded. If it is thrown on a later line, the probes passed before it are recorded (JaCoCo puts probes at branches and in front of lines that contain a method call). The standard JaCoCo agent behaves the same. |
+| A servlet filter of the application answers by itself | See the limitation below. |
+| The code runs outside the request thread | Message consumers are bound with `testKeyHeader`, see [Per-test attribution of message listeners](#per-test-attribution-of-message-listeners-including-batches). For work handed to another thread see [Tracer trace-context consumption](#tracer-trace-context-consumption-async-per-test-coverage). |
+
+**Limitation: the code of servlet filters is not recorded for a test.** A request is bound to its test
+where it enters `HttpServlet.service`. A servlet filter runs before that, so its code reaches no test's
+exec even if the application wrote it (a JWT filter, for example). The filter's code is also missing from
+requests that go on to a controller. How a test is written whose request such a filter answers with 401
+depends on how many tests are running at that moment. With two or more running (a parallel suite) the
+filter's probes are counted for no test, so under `emptyExec=true` the test is written as one that recorded
+nothing. With only that test running (a serial suite) the filter's probes are counted as its
+`droppedProbes`, so with or without the option its files are written with no class and with
+`droppedProbes`. Either way those probes are in the whole-run aggregate file (`aggregate.exec`), and with
+`unattributedExec=true` they can be seen under `_diagnostics/`.
+
+**Limitation: reactive (WebFlux, reactor-netty) applications cannot have requests bound to tests.** This
+includes Spring Cloud Gateway (`spring-cloud-starter-gateway-server-webflux`). See [Scope](#scope).
+
 ## Using the agent directly (low level)
 
 You can also drive the agent jar with `-javaagent` yourself, without the plugin.
@@ -699,6 +763,7 @@ pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                      
 | `scheduleCapture` | record each scheduled execution (Spring `@Scheduled`, Quartz `Job`) in its own store, keep it under `_scheduled/`, and merge the executions that overlap a test's time window into that test. See [Per-test attribution of scheduled executions](#per-test-attribution-of-scheduled-executions). | `false` |
 | `scheduleAttribution` | `optin`: only tests that say so (`@CoversScheduled`, `start?scheduled=true`) take scheduled coverage. `all`: every explicitly stopped test takes it (nothing is missed, but the idle ticks of a frequent job land on every test). | `optin` |
 | `scheduleCoalesceGapMillis` | when a job repeats with the same coverage, executions within this gap (ms) of each other are one interval in the index. | `1000` |
+| `emptyExec` | also write a test that was stopped without recording a probe: a `<testId>.exec` with its session and no class data, and a `<testId>.json` whose `classCount` and `recordedProbes` are 0. See [Tests that record nothing](#tests-that-record-nothing-emptyexec). | `false` |
 | `commitSha` | written to the manifest header (or env `PJACOCO_COMMIT`) | — |
 
 ## Output
@@ -710,6 +775,10 @@ coverage/
                  #   flushCount, generation, keySource (control/header/otel/brave/baggage…), firstProbeAtMillis, lastProbeAtMillis, …
                  #   when the same testId flushes again (generation>0) the exec is OR-merged with the file on disk and the sidecar's classCount/recordedProbes describe the merged exec
                  #   sharedBatches (batches with two or more header values this test took), scheduledRuns/scheduledShapes/scheduledRunsTruncated (scheduled executions merged in)
+                 #   a test that recorded nothing gets neither file by default; with emptyExec=true it gets an exec with
+                 #   its session only and a sidecar whose classCount and recordedProbes are 0
+                 #   a sidecar with classCount 0 and no droppedProbes always has recordedProbes 0 (including the sidecar
+                 #   of an empty store written by the shutdown dump or an idle flush)
   _diagnostics/_startup-<pid>-<nonce>.exec … # only with unattributedExec=true: diagnostic execs for probes no test received
   _scheduled/<job>-<shape>.exec           # only with scheduleCapture=true: coverage of scheduled executions, one file per shape
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # when each shape ran: start<TAB>end<TAB>exec name

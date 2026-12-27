@@ -79,12 +79,57 @@ class ControlEndpointStopBinaryTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("EE-REQ-002: without emptyExec a binary stop of an empty test answers 204 and writes nothing")
     void binaryStopEmptyStore204() throws Exception {
         assertEquals(200, post("/__coverage__/test/start?testId=T3"));
 
         HttpResponse response = postFull("/__coverage__/test/stop?testId=T3&format=binary");
         assertEquals(204, response.code);
         assertFalse(Files.exists(dir.resolve("T3.exec")));
+        assertFalse(Files.exists(dir.resolve("T3.json")));
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("EE-REQ-006: an empty retry stopped in binary replaces the exec and leaves the earlier sidecar")
+    void binaryStopOfAnEmptyRetryLeavesTheEarlierSidecar() throws Exception {
+        registry.writeEmptyTests(true);
+        assertEquals(200, post("/__coverage__/test/start?testId=T6"));
+        registry.active("T6").record(0x1L, "com/example/Foo", 0, 2);
+        assertEquals(200, post("/__coverage__/test/stop?testId=T6&result=failed"));
+
+        assertEquals(200, post("/__coverage__/test/start?testId=T6"));
+        assertEquals(204, postFull("/__coverage__/test/stop?testId=T6&result=passed&format=binary&persist=false").code);
+        ExecFileLoader kept = new ExecFileLoader();
+        kept.load(dir.resolve("T6.exec").toFile());
+        assertEquals(1, kept.getExecutionDataStore().getContents().size(), "persist=false leaves the disk as it was");
+
+        assertEquals(200, post("/__coverage__/test/start?testId=T6"));
+        assertEquals(204, postFull("/__coverage__/test/stop?testId=T6&result=passed&format=binary&persist=true").code);
+        ExecFileLoader replaced = new ExecFileLoader();
+        replaced.load(dir.resolve("T6.exec").toFile());
+        assertTrue(replaced.getExecutionDataStore().getContents().isEmpty());
+        String json = new String(Files.readAllBytes(dir.resolve("T6.json")), "UTF-8");
+        assertTrue(json.contains("\"result\":\"failed\"") && json.contains("\"classCount\":1"),
+                "a binary stop never writes a sidecar, so the one of the first attempt stays: " + json);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("EE-REQ-004: with emptyExec a binary stop of an empty test still answers 204, and persists the exec when asked to")
+    void binaryStopEmptyStoreWithEmptyExec() throws Exception {
+        registry.writeEmptyTests(true);
+        assertEquals(200, post("/__coverage__/test/start?testId=T4"));
+        HttpResponse persisted = postFull("/__coverage__/test/stop?testId=T4&format=binary&persist=true");
+        assertEquals(204, persisted.code);
+        ExecFileLoader loader = new ExecFileLoader();
+        loader.load(dir.resolve("T4.exec").toFile());
+        assertTrue(loader.getExecutionDataStore().getContents().isEmpty());
+        assertFalse(Files.exists(dir.resolve("T4.json")), "a binary stop writes no sidecar, as before");
+
+        assertEquals(200, post("/__coverage__/test/start?testId=T5"));
+        HttpResponse notPersisted = postFull("/__coverage__/test/stop?testId=T5&format=binary&persist=false");
+        assertEquals(204, notPersisted.code);
+        assertFalse(Files.exists(dir.resolve("T5.exec")), "persist=false keeps the disk untouched");
+        assertFalse(Files.exists(dir.resolve("T5.json")));
     }
 
     @Test

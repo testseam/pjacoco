@@ -28,6 +28,15 @@ public final class MessagingListeners {
         @Override public void onMessage(org.springframework.amqp.core.Message message) { capture(); }
     }
 
+    /**
+     * A bean with listener methods as an application annotates them with {@code @KafkaListener}: Spring
+     * Kafka calls them through its own adapter, never through a listener class of the application.
+     */
+    public static final class AnnotatedStyleBean {
+        public void onOrderEvent(String message) { capture(); }
+        public void onBatch(java.util.List<String> items) { capture(); }
+    }
+
     // --- two- and three-argument listener shapes (review of PR #6) ---
 
     public static final class SessionAwareJmsListener

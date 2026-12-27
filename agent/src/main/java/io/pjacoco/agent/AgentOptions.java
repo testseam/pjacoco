@@ -17,7 +17,7 @@ public final class AgentOptions {
                     "traceReaperIntervalMillis", "traceIdleFlushMillis", "traceLateWriteGraceMillis",
                     "inFlightGuardMillis", "includes", "excludes", "inclbootstrapclasses",
                     "control", "persistOnStop", "excludeGenerated", "unattributedExec",
-                    "testKeyHeader",
+                    "testKeyHeader", "emptyExec",
                     "scheduleCapture", "scheduleAttribution", "scheduleCoalesceGapMillis"));
 
     /** Runtime-generated proxy classes excluded by default ({@code excludeGenerated=true}, issue #3).
@@ -176,6 +176,11 @@ public final class AgentOptions {
      *  counted in that test's {@code droppedProbes}), each written as
      *  {@code _diagnostics/<name>-<pid>-<nonce>.exec}. Default false. */
     public boolean unattributedExec() { return Boolean.parseBoolean(get("unattributedExec", "false")); }
+
+    /** Write a test that is stopped without having recorded a probe as well: a valid exec with its
+     *  session and no execution data, and a sidecar with {@code classCount} 0. Default false: such a test
+     *  leaves no file, which a consumer cannot tell from a test that was never measured. */
+    public boolean emptyExec() { return Boolean.parseBoolean(get("emptyExec", "false")); }
 
     /** Name of an HTTP header / Kafka record header / JMS message property / AMQP header whose value is
      *  the testId (issue #5). Wins over the OTel/Brave trace id. Unset (default) = off. */
