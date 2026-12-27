@@ -195,6 +195,11 @@ public final class ControlEndpoint {
         TestStore store = closed.snapshot();
         setBinaryHeaders(ex, closed, persist);
         if (closed.wasEmpty()) {
+            // Nothing to send. With emptyExec the registry still writes the header-only exec to disk
+            // (it decides; without the option this call writes nothing).
+            if (persist) {
+                registry.persistClosed(closed, true, false);
+            }
             ex.sendResponseHeaders(204, -1);
             ex.close();
             registry.markStopCompleted();

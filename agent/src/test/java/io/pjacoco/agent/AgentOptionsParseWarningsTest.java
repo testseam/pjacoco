@@ -1,6 +1,7 @@
 package io.pjacoco.agent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -43,6 +44,7 @@ class AgentOptionsParseWarningsTest {
     }
 
     @Test
+    @org.junit.jupiter.api.DisplayName("REQ-MM-015, EE-REQ-007: the set of agent options is pinned; emptyExec is known and off unless true")
     void knownKeysSetIsFrozenForThisCycle() throws Exception {
         // REQ-MM-015(a): Surface-invariant guard — no new agent options this cycle.
         // Pin the cardinality of AgentOptions.KNOWN_KEYS (private static final Set<String>).
@@ -51,18 +53,30 @@ class AgentOptionsParseWarningsTest {
         // testKeyHeader (#5) — see docs/superpowers/requirements/2026-12-18-poc-attribution-fixes.md.
         // 26 -> 29 for batch/scheduled attribution: scheduleCapture, scheduleAttribution,
         // scheduleCoalesceGapMillis — see docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md.
+        // 29 -> 30 for emptyExec — see docs/superpowers/requirements/2026-12-28-empty-exec-requirements.md.
 
-        // Reflection: read private KNOWN_KEYS field and assert its size is exactly 29
+        // Reflection: read private KNOWN_KEYS field and assert its size is exactly 30
         java.lang.reflect.Field knownKeysField = AgentOptions.class.getDeclaredField("KNOWN_KEYS");
         knownKeysField.setAccessible(true);
         @SuppressWarnings("unchecked")
         java.util.Set<String> knownKeys = (java.util.Set<String>) knownKeysField.get(null);
-        assertEquals(29, knownKeys.size(),
-                "KNOWN_KEYS cardinality must remain 29 this cycle; adding new options requires spec update");
+        assertEquals(30, knownKeys.size(),
+                "KNOWN_KEYS cardinality must remain 30 this cycle; adding new options requires spec update");
+        assertTrue(knownKeys.contains("emptyExec"));
         assertTrue(knownKeys.containsAll(java.util.Arrays.asList(
                 "scheduleCapture", "scheduleAttribution", "scheduleCoalesceGapMillis")));
         assertTrue(knownKeys.containsAll(java.util.Arrays.asList(
                 "unattributedExec", "excludeGenerated", "testKeyHeader")));
+
+        // EE-REQ-007: emptyExec is a known key; on for "true" in any case, off for anything else
+        assertTrue(AgentOptions.parse("emptyExec=true").parseWarnings().isEmpty());
+        assertTrue(AgentOptions.parse("emptyExec=true").emptyExec());
+        assertTrue(AgentOptions.parse("emptyExec=TRUE").emptyExec());
+        assertFalse(AgentOptions.parse("emptyExec=false").emptyExec());
+        assertFalse(AgentOptions.parse("emptyExec=1").emptyExec());
+        assertTrue(AgentOptions.parse("emptyExec=1").parseWarnings().isEmpty(), "another value is off, without a warning");
+        assertTrue(AgentOptions.parse("emptyExec=false").parseWarnings().isEmpty());
+        assertFalse(AgentOptions.empty().emptyExec(), "off by default");
 
         // Behavioral guard: all existing keys parse without warning
         assertTrue(AgentOptions.parse("destdir=/x,control=false").parseWarnings().isEmpty(),

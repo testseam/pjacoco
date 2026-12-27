@@ -567,6 +567,65 @@ coverage/_scheduled/
 
 설계와 근거: [`docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md`](docs/superpowers/specs/2026-12-22-batch-and-scheduled-attribution-design.md)
 
+## 기록이 없는 테스트 (`emptyExec`)
+
+테스트가 `start`와 `stop` 사이에 계측된 코드의 probe를 하나도 기록하지 않으면, 에이전트는 기본으로 그
+테스트의 `.exec`와 `.json`을 쓰지 않습니다. 파일이 없다는 사실만으로는 "측정했는데 기록된 코드가 없다"와
+"측정하지 못했다"를 구분할 수 없습니다. 에이전트 옵션 `emptyExec=true`를 주면 이런 테스트에도 파일을
+씁니다(v3.0.1에는 없고 그다음 릴리스부터).
+
+```bash
+java -javaagent:pjacoco-agent.jar=destdir=coverage,port=6310,includes=com.example.*,emptyExec=true \
+     -jar your-app.jar
+```
+
+빌드 플러그인으로 에이전트를 연결했다면 `agentOptions`로 줍니다(Gradle
+`pjacoco { agentOptions.put("emptyExec", "true") }`, Maven `<agentOptions><emptyExec>true</emptyExec></agentOptions>`).
+
+- `<testId>.exec`는 그 테스트의 세션 정보 하나만 있고 클래스 데이터가 없는 JaCoCo 파일입니다. `jacococli`와
+  `ExecFileLoader`가 다른 exec처럼 읽습니다.
+- `<testId>.json`은 `classCount`와 `recordedProbes`가 0이고 `droppedProbes`가 없습니다. `classCount`가 0인데
+  `droppedProbes`가 있으면 기록이 없는 테스트가 아니라 커버리지를 잃은 테스트입니다(이런 테스트의 파일은 옵션과
+  관계없이 쓰입니다).
+- 사이드카의 `keySource`가 `control,baggage`나 `control,header`이면 요청이 그 테스트에 연결됐지만 기록된 probe가
+  없었다는 뜻입니다. `control`뿐이면 그 테스트에 연결된 요청·메시지가 하나도 없었다는 뜻입니다. 다음 경우가 모두
+  여기에 해당합니다: 테스트가 요청을 보내지 않았다, 요청에 testId가 없었다, 필터가 응답을 직접 써서 요청이 어떤
+  서블릿에도 도달하지 않았다, 트레이서(OTel/Brave)가 활성이라 요청이 testId가 아니라 trace id로 연결됐다
+  (`testKeyHeader`로 준 헤더는 trace id보다 앞섭니다). 필터가 `sendError`로 거절해 컨테이너가 오류 페이지로 다시
+  디스패치하면, 그 디스패치가 서블릿을 지나므로 `control,baggage`가 될 수 있습니다.
+- binary stop(`format=binary`)의 응답은 그대로 204입니다. `persist`가 켜져 있으면(기본) `.exec`를 디스크에
+  씁니다.
+- 인-프로세스 경로(`PjacocoInProcessExtension`, JUnit 4 자동 처리)의 테스트에도 같이 적용됩니다.
+- 같은 testId로 다시 `start`한 테스트(재시도)가 이번에 아무것도 기록하지 않으면 앞선 시도의 파일을 기록이
+  없는 파일로 바꿉니다. 옵션이 없으면 앞선 시도의 파일이 그대로 남습니다. binary stop은 사이드카를 쓰지 않으므로,
+  binary stop으로 끝낸 재시도는 `.exec`만 바꾸고 앞선 시도의 `.json`을 남깁니다.
+
+**출력 폴더는 JVM마다 따로 둡니다.** `emptyExec=true`인 에이전트가 붙은 JVM 둘이 같은 출력 폴더를 쓰고 같은
+testId의 `start`/`stop`을 받으면, 그 테스트의 코드를 실행하지 않은 JVM이 쓴 기록 없는 파일이 다른 JVM이 쓴 파일을
+덮어씁니다. 여러 서비스가 한 폴더를 같이 쓰는 구성과, 서버가 별도 프로세스인데 테스트 JVM에도 에이전트를 붙인
+구성(인-프로세스 확장이 같은 testId로 테스트를 끝냅니다)이 여기에 해당합니다.
+
+요청을 보냈는데도 기록이 없는 테스트는 다음 경우에 생깁니다.
+
+| 경우 | 설명 |
+|---|---|
+| 계측 대상이 아닌 코드가 응답 | 프레임워크 필터의 401/403(Spring Security), 요청 변환 실패의 400, 405, 없는 경로의 404, actuator 엔드포인트. `includes` 밖의 코드만 실행됐습니다. |
+| 핸들러가 첫 줄에서 예외 | JaCoCo는 메서드의 첫 줄 앞에 probe를 두지 않습니다. 첫 줄에서 예외가 나면 그 메서드의 probe가 하나도 기록되지 않습니다. 뒤쪽 줄에서 나면 그 전에 지나간 probe까지 기록됩니다(JaCoCo는 분기와, 메서드 호출이 있는 줄의 앞에 probe를 둡니다). 표준 JaCoCo 에이전트도 같습니다. |
+| 앱의 서블릿 필터가 직접 응답 | 아래 제약 참고. |
+| 요청 스레드 밖에서 실행 | 메시지 컨슈머는 [메시지 리스너의 테스트별 귀속](#메시지-리스너의-테스트별-귀속-배치-포함)의 `testKeyHeader`로 연결합니다. 다른 스레드로 넘긴 작업은 [트레이서 trace context 소비](#트레이서-trace-context-소비-비동기-per-test-커버리지)를 참고하세요. |
+
+**제약: 서블릿 필터의 코드는 테스트에 기록되지 않습니다.** 요청은 `HttpServlet.service`에 들어갈 때 테스트에
+연결됩니다. 그 앞에서 실행되는 서블릿 필터는 앱이 직접 만든 것(예: JWT 필터)이라도 어느 테스트의 exec에도
+들어가지 않습니다. 컨트롤러까지 간 요청에서도 필터의 코드는 빠집니다. 필터가 401로 직접 응답한 테스트가
+어떻게 남는지는 그때 실행 중인 테스트의 수에 달려 있습니다. 테스트가 둘 이상 실행 중이면(병렬 실행) 필터의
+probe는 어느 테스트에도 집계되지 않아, 그 테스트는 `emptyExec=true`에서 기록이 없는 파일로 남습니다. 그 테스트
+하나만 실행 중이면(직렬 실행) 필터의 probe가 그 테스트의 `droppedProbes`로 집계되어, 옵션과 관계없이 클래스가 없고
+`droppedProbes`가 있는 파일이 쓰입니다. 어느 쪽이든 그 probe는 전체 실행 집계 파일(`aggregate.exec`)에는 들어가며,
+`unattributedExec=true`면 `_diagnostics/` 아래에서 볼 수 있습니다.
+
+**제약: 리액티브(WebFlux, reactor-netty) 앱은 요청을 테스트에 연결하지 못합니다.** Spring Cloud Gateway
+(`spring-cloud-starter-gateway-server-webflux`)도 여기에 해당합니다. [범위](#범위) 참고.
+
 ## 에이전트 직접 사용 (저수준)
 
 플러그인 없이 에이전트 jar를 직접 `-javaagent`로 다룰 수도 있습니다.
@@ -674,6 +733,7 @@ pjacoco { agentOptions.put("traceKeyAutoCreate", "true") }                      
 | `scheduleCapture` | 스케줄 실행(Spring `@Scheduled`, Quartz `Job`)마다 전용 store에 기록해 `_scheduled/` 아래에 남기고, 테스트 시간 구간과 겹치는 실행의 커버리지를 그 테스트에 합친다. [스케줄 실행의 테스트별 귀속](#스케줄-실행의-테스트별-귀속) 참고. | `false` |
 | `scheduleAttribution` | `optin`: 스스로 표시한 테스트(`@CoversScheduled`, `start?scheduled=true`)만 스케줄 커버리지를 받는다. `all`: 명시적으로 stop된 모든 테스트가 받는다(누락은 없지만 짧은 주기 잡의 빈 틱이 모든 테스트에 붙는다). | `optin` |
 | `scheduleCoalesceGapMillis` | 같은 잡이 같은 커버리지로 반복 실행될 때, 이 간격(ms) 이내로 붙은 실행을 색인의 한 구간으로 잇는다. | `1000` |
+| `emptyExec` | probe를 하나도 기록하지 않고 stop된 테스트에도 파일을 쓴다: 세션 정보만 있는 `<testId>.exec`와 `classCount`·`recordedProbes`가 0인 `<testId>.json`. [기록이 없는 테스트](#기록이-없는-테스트-emptyexec) 참고. | `false` |
 | `commitSha` | manifest 헤더에 기록(또는 env `PJACOCO_COMMIT`) | — |
 
 ## 산출물
@@ -685,6 +745,10 @@ coverage/
                  #   · flushCount·generation·keySource(control/header/otel/brave/baggage…)·firstProbeAtMillis·lastProbeAtMillis …
                  #   같은 testId가 다시 flush되면(generation>0) exec는 기존 파일과 OR 병합되고 사이드카의 classCount·recordedProbes는 병합된 exec 기준
                  #   · sharedBatches(헤더 값이 둘 이상 섞인 배치를 받은 횟수)·scheduledRuns·scheduledShapes·scheduledRunsTruncated(스케줄 실행을 합친 경우)
+                 #   기록이 없는 테스트는 기본으로 두 파일 모두 쓰지 않는다. emptyExec=true면 세션 정보만 있는 exec와
+                 #   classCount·recordedProbes가 0인 사이드카를 쓴다
+                 #   classCount가 0이고 droppedProbes가 없는 사이드카에는 항상 recordedProbes 0이 들어간다(종료 시
+                 #   dump·idle flush가 쓴 빈 store의 사이드카 포함)
   _diagnostics/_startup-<pid>-<nonce>.exec … # unattributedExec=true일 때만: 귀속되지 않은 probe의 진단용 exec
   _scheduled/<잡>-<모양>.exec           # scheduleCapture=true일 때만: 스케줄 실행의 커버리지(모양당 파일 하나)
   _scheduled/runs-<pid>-<nonce>-<seq>.tsv # 그 모양이 언제 실행됐는지: 시작<TAB>끝<TAB>exec 이름

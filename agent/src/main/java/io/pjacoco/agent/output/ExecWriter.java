@@ -303,6 +303,8 @@ public final class ExecWriter {
         if (store.scheduledShapes() > 0) j.put("scheduledShapes", store.scheduledShapes());
         if (store.scheduledRunsTruncated()) j.put("scheduledRunsTruncated", true);
         long dropped = store.droppedProbes();
+        // A test written with no class (emptyExec): say in so many words that nothing was recorded.
+        if (classCount == 0 && dropped == 0) j.put("recordedProbes", 0L);
         if (dropped > 0) {
             long denom = dropped + recordedProbes;
             double ratio = denom == 0 ? 0.0 : (double) dropped / (double) denom;

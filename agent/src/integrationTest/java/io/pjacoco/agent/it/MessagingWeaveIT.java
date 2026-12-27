@@ -137,6 +137,51 @@ class MessagingWeaveIT {
         assertNull(registry.peek("NeverStartedIT#x"));
     }
 
+    // ---- @KafkaListener methods: called through Spring Kafka's own adapters ----------------------
+
+    private static org.springframework.kafka.listener.adapter.HandlerAdapter handler(Object bean, String method,
+            Class<?> parameter) throws Exception {
+        org.springframework.messaging.handler.annotation.support.DefaultMessageHandlerMethodFactory factory =
+                new org.springframework.messaging.handler.annotation.support.DefaultMessageHandlerMethodFactory();
+        factory.afterPropertiesSet();
+        return new org.springframework.kafka.listener.adapter.HandlerAdapter(
+                factory.createInvocableHandlerMethod(bean, bean.getClass().getMethod(method, parameter)));
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("EE-REQ-008: a @KafkaListener(String) method runs under the test named in the record header")
+    void annotatedRecordListenerMethodRunsUnderTheHeaderTest() throws Exception {
+        registry.start("KafkaIT#annotated", null, null);
+        MessagingListeners.AnnotatedStyleBean bean = new MessagingListeners.AnnotatedStyleBean();
+        org.springframework.kafka.listener.adapter.RecordMessagingMessageListenerAdapter<String, String> adapter =
+                new org.springframework.kafka.listener.adapter.RecordMessagingMessageListenerAdapter<String, String>(
+                        bean, bean.getClass().getMethod("onOrderEvent", String.class));
+        adapter.setHandlerMethod(handler(bean, "onOrderEvent", String.class));
+
+        adapter.onMessage(kafkaRecord("KafkaIT#annotated"), null, null);
+        assertEquals("KafkaIT#annotated", seen.get());
+        assertNull(CoverageContext.get(), "consumer thread context restored");
+
+        seen.set("untouched");
+        adapter.onMessage(new ConsumerRecord<String, String>("orders", 0, 9L, "k", "v"), null, null);
+        assertNull(seen.get(), "a record without the header runs under no test");
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("EE-REQ-008: a batch @KafkaListener(List) method runs under the test named in the record headers")
+    void annotatedBatchListenerMethodRunsUnderTheHeaderTest() throws Exception {
+        registry.start("KafkaIT#annotated-batch", null, null);
+        MessagingListeners.AnnotatedStyleBean bean = new MessagingListeners.AnnotatedStyleBean();
+        org.springframework.kafka.listener.adapter.BatchMessagingMessageListenerAdapter<String, String> adapter =
+                new org.springframework.kafka.listener.adapter.BatchMessagingMessageListenerAdapter<String, String>(
+                        bean, bean.getClass().getMethod("onBatch", java.util.List.class));
+        adapter.setHandlerMethod(handler(bean, "onBatch", java.util.List.class));
+
+        adapter.onMessage(kafkaBatch("KafkaIT#annotated-batch", "KafkaIT#annotated-batch"), null, null);
+        assertEquals("KafkaIT#annotated-batch", seen.get());
+        assertNull(CoverageContext.get(), "consumer thread context restored");
+    }
+
     // ---- batch listeners (BSA-REQ-001) ----------------------------------------------------------
 
     private static ConsumerRecord<String, String> kafkaRecord(String testId) {
