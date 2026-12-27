@@ -335,9 +335,13 @@ management:
       remote-fields: test.id
 ```
 
-**우선순위/충돌 규칙.** 트레이서 경로가 활성이면(현재 스레드에 valid trace context가 있으면) 위 헤더
-어느 것도 store 키가 되지 않습니다 — 키는 항상 traceId이며, 헤더 폴백은 트레이서 컨텍스트가 없을 때만
-적용됩니다. 폴백 안에서는 한 요청에 여러 헤더가 와도 `baggage`(W3C) > `test.id` > `baggage-test.id`
+**우선순위/충돌 규칙.** `traceKeyAutoCreate=true`이고 트레이서 경로가 활성이면(현재 스레드에 valid trace
+context가 있으면) 위 헤더 어느 것도 store 키가 되지 않습니다 — 키는 항상 traceId이며, 헤더 폴백은 트레이서
+컨텍스트가 없을 때만 적용됩니다. `traceKeyAutoCreate`가 꺼져 있으면(기본), 앱에 트레이서가 있어도 요청은 위 헤더로 연결됩니다. 예외는 그
+traceId로 시작된 테스트가 있고 요청이 필터 체인에 들어가는 시점에 그 trace의 scope가 이미 열려 있는 경우뿐입니다
+(v3.0.1까지는 트레이서가 있는 앱에서 헤더가 읽히지 않아, 기본 설정에서는 요청이 어느 테스트에도 연결되지 않았고
+`autoRegister=true`에서는 traceId 이름의 exec에 기록됐습니다).
+폴백 안에서는 한 요청에 여러 헤더가 와도 `baggage`(W3C) > `test.id` > `baggage-test.id`
 순으로 첫 번째 유효 값이 채택됩니다.
 
 **async 귀속 전제 조건.** `@Async`/executor로 넘긴 작업이 같은(트레이서-키) store로 귀속되려면, Boot 3 /
@@ -588,11 +592,11 @@ java -javaagent:pjacoco-agent.jar=destdir=coverage,port=6310,includes=com.exampl
   `droppedProbes`가 있으면 기록이 없는 테스트가 아니라 커버리지를 잃은 테스트입니다(이런 테스트의 파일은 옵션과
   관계없이 쓰입니다).
 - 사이드카의 `keySource`가 `control,baggage`나 `control,header`이면 요청이 그 테스트에 연결됐지만 기록된 probe가
-  없었다는 뜻입니다. `control`뿐이면 그 테스트에 연결된 요청·메시지가 하나도 없었다는 뜻입니다. 다음 경우가 모두
-  여기에 해당합니다: 테스트가 요청을 보내지 않았다, 요청에 testId가 없었다, 필터가 응답을 직접 써서 요청이 어떤
-  서블릿에도 도달하지 않았다, 트레이서(OTel/Brave)가 활성이라 요청이 testId가 아니라 trace id로 연결됐다
-  (`testKeyHeader`로 준 헤더는 trace id보다 앞섭니다). 필터가 `sendError`로 거절해 컨테이너가 오류 페이지로 다시
-  디스패치하면, 그 디스패치가 서블릿을 지나므로 `control,baggage`가 될 수 있습니다.
+  없었다는 뜻입니다. 서블릿 필터가 응답해 서블릿에 도달하지 않은 요청도 여기에 해당합니다(요청은 필터 체인에
+  들어갈 때 연결됩니다). `control`뿐이면 그 테스트에 연결된 요청·메시지가 하나도 없었다는 뜻입니다. 다음 경우가
+  여기에 해당합니다: 테스트가 요청을 보내지 않았다, 요청에 testId가 없었다, `traceKeyAutoCreate=true`에서
+  트레이서(OTel/Brave)가 활성이라 요청이 testId가 아니라 trace id로 연결됐다(`testKeyHeader`로 준 헤더는 trace
+  id보다 앞섭니다).
 - binary stop(`format=binary`)의 응답은 그대로 204입니다. `persist`가 켜져 있으면(기본) `.exec`를 디스크에
   씁니다.
 - 인-프로세스 경로(`PjacocoInProcessExtension`, JUnit 4 자동 처리)의 테스트에도 같이 적용됩니다.
@@ -611,17 +615,22 @@ testId의 `start`/`stop`을 받으면, 그 테스트의 코드를 실행하지 �
 |---|---|
 | 계측 대상이 아닌 코드가 응답 | 프레임워크 필터의 401/403(Spring Security), 요청 변환 실패의 400, 405, 없는 경로의 404, actuator 엔드포인트. `includes` 밖의 코드만 실행됐습니다. |
 | 핸들러가 첫 줄에서 예외 | JaCoCo는 메서드의 첫 줄 앞에 probe를 두지 않습니다. 첫 줄에서 예외가 나면 그 메서드의 probe가 하나도 기록되지 않습니다. 뒤쪽 줄에서 나면 그 전에 지나간 probe까지 기록됩니다(JaCoCo는 분기와, 메서드 호출이 있는 줄의 앞에 probe를 둡니다). 표준 JaCoCo 에이전트도 같습니다. |
-| 앱의 서블릿 필터가 직접 응답 | 아래 제약 참고. |
 | 요청 스레드 밖에서 실행 | 메시지 컨슈머는 [메시지 리스너의 테스트별 귀속](#메시지-리스너의-테스트별-귀속-배치-포함)의 `testKeyHeader`로 연결합니다. 다른 스레드로 넘긴 작업은 [트레이서 trace context 소비](#트레이서-trace-context-소비-비동기-per-test-커버리지)를 참고하세요. |
 
-**제약: 서블릿 필터의 코드는 테스트에 기록되지 않습니다.** 요청은 `HttpServlet.service`에 들어갈 때 테스트에
-연결됩니다. 그 앞에서 실행되는 서블릿 필터는 앱이 직접 만든 것(예: JWT 필터)이라도 어느 테스트의 exec에도
-들어가지 않습니다. 컨트롤러까지 간 요청에서도 필터의 코드는 빠집니다. 필터가 401로 직접 응답한 테스트가
-어떻게 남는지는 그때 실행 중인 테스트의 수에 달려 있습니다. 테스트가 둘 이상 실행 중이면(병렬 실행) 필터의
-probe는 어느 테스트에도 집계되지 않아, 그 테스트는 `emptyExec=true`에서 기록이 없는 파일로 남습니다. 그 테스트
-하나만 실행 중이면(직렬 실행) 필터의 probe가 그 테스트의 `droppedProbes`로 집계되어, 옵션과 관계없이 클래스가 없고
-`droppedProbes`가 있는 파일이 쓰입니다. 어느 쪽이든 그 probe는 전체 실행 집계 파일(`aggregate.exec`)에는 들어가며,
-`unattributedExec=true`면 `_diagnostics/` 아래에서 볼 수 있습니다.
+**서블릿 필터의 코드는 그 요청의 테스트에 기록됩니다** (v3.0.1에는 없고 그다음 릴리스부터). 요청은 필터 체인
+(`FilterChain.doFilter`)에 들어갈 때 테스트에 연결되므로, 서블릿 앞에서 실행되는 필터(Spring Security, 앱이 만든
+JWT 필터)의 코드와 필터가 401/403으로 직접 응답한 경로, 서블릿이 끝난 뒤의 필터 코드가 모두 그 테스트의 exec에
+들어갑니다. v3.0.1까지는 요청이 `HttpServlet.service`에서 연결되어 필터의 코드가 어느 테스트에도 들어가지
+않았습니다. 테스트 JVM에서 필터를 직접 부르는 단위 테스트(`filter.doFilter(req, res, new MockFilterChain())`)는
+인-프로세스 경로의 테스트 컨텍스트를 그대로 유지합니다. 알아 둘 점:
+
+- 컨트롤러의 응답이 이미 전송된 뒤에 실행되는 코드(`chain.doFilter` 뒤의 필터 코드, 인터셉터의 `afterCompletion`)는
+  클라이언트가 응답을 받은 뒤에도 실행 중일 수 있습니다. 테스트가 응답을 받자마자 `stop`하면 그 부분이 빠질 수
+  있습니다.
+- 연결과 집계는 요청이 아니라 디스패치 단위입니다. 필터가 `sendError`로 거절해 컨테이너가 오류 페이지(`/error`)로
+  다시 디스패치하면 `fallbackActivations` 같은 수치가 그 요청에 대해 두 번 늘어납니다.
+- `traceKeyAutoCreate=true`에서는 요청이 trace scope가 열릴 때 연결됩니다. 그 scope를 여는 필터(Spring Boot의
+  `ServerHttpObservationFilter`)보다 먼저 실행되는 필터의 코드는 기록되지 않습니다.
 
 **제약: 리액티브(WebFlux, reactor-netty) 앱은 요청을 테스트에 연결하지 못합니다.** Spring Cloud Gateway
 (`spring-cloud-starter-gateway-server-webflux`)도 여기에 해당합니다. [범위](#범위) 참고.

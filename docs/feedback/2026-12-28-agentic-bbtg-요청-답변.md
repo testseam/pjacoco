@@ -14,7 +14,7 @@
 | 원인 | 건수 | 어디 | 결함인가 | 지금 할 수 있는 것 |
 |---|---|---|---|---|
 | A. 계측 대상이 아닌 코드가 응답했다 (400 요청 변환 실패, 405, 404, actuator) | 15 | legacy-tram 9, spring-petclinic 4, error-envelope-service 2 | 아니다. 기록할 probe가 없었다. | 새 옵션 `emptyExec=true` (2장) |
-| B. 앱의 서블릿 필터가 실행됐는데 테스트에 기록되지 않았다 (보안 필터의 401/403, JWT 필터 안의 예외) | 10 | order-service 5, spring-petclinic 5 | pjacoco의 제약이다. 닿은 코드가 있었다. | `emptyExec=true`로 파일은 생기지만 내용은 비어 있다. 주석 문구를 고친다 (3장) |
+| B. 앱의 서블릿 필터가 실행됐는데 테스트에 기록되지 않았다 (보안 필터의 401/403, JWT 필터 안의 예외) | 10 | order-service 5, spring-petclinic 5 | 3.0.1의 결함이다. 닿은 코드가 있었다. | 고쳤다(릴리스 전). 다음 릴리스에서는 필터 코드가 그 테스트의 `.exec`에 들어간다 (3장) |
 | C. 핸들러가 첫 줄에서 예외를 던졌다 | 3 | legacy-tram 2, error-envelope-service 1 | 아니다. JaCoCo의 probe 배치 때문이고 표준 JaCoCo도 같다. | `emptyExec=true` (4장) |
 | D. Kafka 컨슈머 스레드 (파일은 있고 클래스가 없다) | 8 | order-service | 아니다. 설정이 빠졌다. | 에이전트 옵션 `testKeyHeader` + 레코드 헤더 (5장). `emptyExec`와는 관계없다 |
 | E. Spring Cloud Gateway (reactor-netty) | 주석 없음 | gateway-service | 지원하지 않는 스택이다. | 지금 방식(케이스마다 프로세스 + 표준 JaCoCo)을 유지한다 (6장) |
@@ -61,20 +61,18 @@ probe를 하나도 기록하지 않고 `stop`된 테스트에도 파일을 쓰�
   legacy-tram의 order-web과 reservation은 같은 폴더(`$COV`)를 쓰지만 테스트를 서비스별로 나눠 한 번에 한 서비스의
   제어 주소로만 `start`/`stop`을 보내므로 지금 구성에서는 해당하지 않는다.
 - "기록된 probe가 없다"가 곧 "실행된 제품 코드가 없다"는 아니다. 3장과 4장의 두 경우에는 제품 코드가 실행됐다.
-- `keySource`로 3장의 경우(필터가 응답)를 가려낼 수는 없다. 필터가 응답을 직접 쓰면 `control`로 나오지만(재현
-  테스트의 경우), Spring Boot에서 보안 필터가 거절하면 컨테이너가 `/error`로 다시 디스패치하고 그 요청이
-  `DispatcherServlet`을 지나므로 `control,baggage`로 나올 것이다. 뒤쪽은 코드를 읽고 판단한 것이고 실행해 확인하지
-  않았다.
+- 3.0.1에서는 `keySource`로 3장의 경우(필터가 응답)를 가려낼 수 없다. 필터 체인 연결이 들어간 다음 릴리스에서는
+  필터가 응답한 요청도 `control,baggage`(또는 `control,header`)로 나오고, 앱의 필터라면 그 클래스가 `.exec`에 있다.
 
-## 3. 앱의 서블릿 필터는 테스트에 기록되지 않는다 (요청 항목 1의 일부, 항목 2의 1건)
+## 3. 3.0.1은 앱의 서블릿 필터를 테스트에 기록하지 않는다 — 고쳤고 다음 릴리스에 들어간다 (요청 항목 1의 일부, 항목 2의 1건)
 
 order-service의 `io.graphrag.sample.orders.auth.JwtAuthFilter`와 spring-petclinic의
 `org.springframework.samples.petclinic.security.JwtAuthenticationFilter`는 각 서비스의 `includes` 패키지에 있는 제품
 코드다. `OncePerRequestFilter`라서 토큰이 없는 요청에도 `doFilterInternal`이 실행된다. 주석에 적힌 "컨트롤러 전에
 거절해 닿은 코드가 없다"는 맞지 않는다. 필터 코드는 실행됐고, pjacoco가 그것을 테스트에 기록하지 못했다.
 
-원인: pjacoco는 요청이 `HttpServlet.service`에 들어갈 때 그 요청을 테스트에 연결한다. 서블릿 필터는 그 앞에서
-실행된다. 영향은 주석이 달린 10건에 그치지 않는다. **컨트롤러까지 간 모든 요청에서도 필터의 코드는 테스트별
+원인: pjacoco 3.0.1은 요청이 `HttpServlet.service`에 들어갈 때 그 요청을 테스트에 연결한다. 서블릿 필터는 그
+앞에서 실행된다. 영향은 주석이 달린 10건에 그치지 않는다. **컨트롤러까지 간 모든 요청에서도 필터의 코드는 테스트별
 `.exec`에서 빠져 있다.**
 
 평가 저장소에 남은 산출물에서도 확인된다.
@@ -84,19 +82,9 @@ order-service의 `io.graphrag.sample.orders.auth.JwtAuthFilter`와 spring-petcli
 | order-service (`build/pjacoco-coverage`) | 210 | 0 | 같은 패키지(`orders/auth/`)의 다른 클래스는 182개 파일에 있다 |
 | spring-petclinic (`blackbox-tests/target/coverage`) | 118 | 0 | `aggregate.exec`에는 `JwtAuthenticationFilter`가 있다 |
 
-pjacoco 저장소의 테스트(`EmptyExecForkedE2E`)로 재현했다. 계측 대상인 필터가 401로 응답하는 요청을 한 테스트로
-실행하면 그 테스트의 `.exec`에는 클래스가 없고, 필터 클래스는 진단용 파일(`unattributedExec=true`일 때
-`_diagnostics/` 아래)에만 나온다. 다른 테스트가 함께 실행 중이면 `_ambiguous-*.exec`에 나오고 그 테스트는 기록이
-없는 테스트가 된다. 그 테스트만 실행 중이면 `_single-active-*.exec`에 나오고 그 테스트의 사이드카에
-`droppedProbes`가 생긴다.
-
-agentic-bbtg에서 할 일:
-
-- 이 10건의 주석 이유를 "pjacoco가 서블릿 필터의 코드를 테스트에 기록하지 못한다"로 고친다.
-- `emptyExec=true`를 켜면 이 10건에도 파일이 생기지만 내용은 비어 있다. 필터의 커버리지가 필요하면 지금은
-  전체 실행 집계 파일(`aggregate.exec`)이나 `unattributedExec=true`의 진단 파일로만 볼 수 있다.
-- spring-petclinic의 JWT 필터 예외 건(`AuthSuspectedDefectsTest#tokenForUnknownUserIsForbiddenNotServerError`)은
-  예외와 관계가 없다. 필터 안에서 일어난 일이라 기록되지 않았다.
+3.0.1 jar로 재현했다(pjacoco 저장소의 `sample.emptyexec.EmptyExecChild`). 계측 대상인 필터가 401로 응답하는 요청을
+한 테스트로 실행하면 3.0.1에서는 그 테스트의 `.exec`가 생기지 않고, 필터 클래스는 진단용 파일
+(`unattributedExec=true`일 때 `_diagnostics/` 아래)에만 나온다.
 
 pjacoco 쪽 이력: 필터 체인까지 연결하는 변경은 2026-12-12에 만들어져 사전 릴리스 `2.1.0-rc.1`
 (`io.github.beltian.pjacoco:pjacoco-agent:2.1.0-rc.1`)로 나갔다. 그러나 정식 2.1.0, 3.0.0, 3.0.1에는 들어 있지 않다.
@@ -108,8 +96,38 @@ rc.1은 곁가지에서 나왔고 그 변경이 main에 병합된 적이 없다.
 | 2.1.0 | 없음 | — |
 | 3.0.1 | 없음 | — |
 
-**3.0.1에서 이 문제는 해소되지 않았다.** 3.x에 다시 넣을지는 정해지지 않았다. rc.1은 옛 이름의 2.x라 3.0의
-`testKeyHeader`, 배치 리스너 연결, 3.0.1의 결함 수정이 없으므로 평가에 rc.1을 쓰는 것은 권하지 않는다.
+**2026-12-28에 이 변경을 3.x로 다시 넣었다**(브랜치 `feat/servlet-filter-weave`, 릴리스 전). 다음 릴리스부터:
+
+- 요청은 필터 체인에 들어갈 때 테스트에 연결된다. 서블릿 앞의 필터(Spring Security의 필터 체인, 앱이 만든 JWT 필터)의
+  코드, 필터가 401/403으로 직접 응답한 경로, 서블릿이 끝난 뒤의 필터 코드가 그 테스트의 `.exec`에 들어간다.
+- 이 10건은 예외 주석 없이 결과 파일이 생긴다(필터 클래스가 들어 있다). `testKeyHeader`로 연결한 요청도 같다.
+- 앱에 트레이서(`micrometer-tracing-bridge-brave` 등)가 있고 `traceKeyAutoCreate`를 켜지 않은 경우, 3.0.1에서는 trace
+  id가 먼저 조회되어 헤더가 읽히지 않았다(기본 설정에서는 요청이 어느 테스트에도 연결되지 않고, `autoRegister=true`
+  에서는 trace id 이름의 exec에 기록됨). 다음 릴리스에서는 `baggage`/`test.id` 헤더로 연결된다.
+
+평가에 쓰인 spring-petclinic의 빌드된 jar로 확인했다(테스트 하나를 시작하고 `GET /api/vets`, 직렬 실행).
+
+| 요청 | 에이전트 | 테스트의 `.exec` | 사이드카 |
+|---|---|---|---|
+| 토큰 없음 (403) | 3.0.1 | 클래스 없음 | `classCount` 0, `droppedProbes` 4 |
+| 토큰 없음 (403) | 고친 것 | `security/JwtAuthenticationFilter` | `classCount` 1, 드롭 없음 |
+| 잘못된 토큰 (403) | 3.0.1 | 클래스 없음 | `classCount` 0, `droppedProbes` 8 |
+| 잘못된 토큰 (403) | 고친 것 | `security/JwtAuthenticationFilter`, `security/JwtUtil` | `classCount` 2, 드롭 없음 |
+
+order-service로는 돌려 보지 않았다.
+
+알아 둘 점: 컨트롤러의 응답이 전송된 뒤에 실행되는 코드(`chain.doFilter` 다음의 필터 코드)는 클라이언트가 응답을
+받은 뒤에도 실행 중일 수 있다. 테스트가 응답을 받자마자 끝나면 그 부분이 빠질 수 있다.
+
+그 전까지(3.0.1) agentic-bbtg에서 할 일:
+
+- 이 10건의 주석 이유를 "pjacoco 3.0.1이 서블릿 필터의 코드를 테스트에 기록하지 못한다"로 고친다.
+- `emptyExec=true`만으로는 이 10건의 파일 내용이 비어 있게 된다. 필터의 커버리지는 3.0.1에서 전체 실행 집계 파일
+  (`aggregate.exec`)이나 `unattributedExec=true`의 진단 파일로만 볼 수 있다.
+- spring-petclinic의 JWT 필터 예외 건(`AuthSuspectedDefectsTest#tokenForUnknownUserIsForbiddenNotServerError`)은
+  예외와 관계가 없다. 필터 안에서 일어난 일이라 기록되지 않았다.
+- rc.1은 옛 이름의 2.x라 3.0의 `testKeyHeader`, 배치 리스너 연결, 3.0.1의 결함 수정이 없으므로 평가에 rc.1을 쓰는
+  것은 권하지 않는다.
 
 ## 4. 처리되지 않은 예외로 끝난 요청 (요청 항목 2)
 
@@ -193,6 +211,7 @@ order-service의 `EventTestBase.send`는 헤더 없이 보내고, `EventEnv`의 
 - `emptyExec=true`는 릴리스된 뒤에 쓴다. 그 전까지는 A·C의 18건에 예외 주석이 필요하다.
 - 사이드카로 판정할 때는 `classCount` 0에 더해 `droppedProbes`가 없는지를 본다. `droppedProbes`가 있으면 커버리지를
   잃은 테스트다.
-- 서블릿 필터(Spring Security의 필터, 앱이 만든 필터)의 코드는 테스트별 `.exec`에 들어가지 않는다. 필터가 직접
-  응답한 케이스는 예외 주석의 이유를 "pjacoco가 서블릿 필터를 테스트에 기록하지 못한다"로 적는다.
+- 3.0.1에서는 서블릿 필터(Spring Security의 필터, 앱이 만든 필터)의 코드가 테스트별 `.exec`에 들어가지 않는다.
+  필터가 직접 응답한 케이스는 예외 주석의 이유를 "pjacoco 3.0.1이 서블릿 필터를 테스트에 기록하지 못한다"로 적는다.
+  필터 체인 연결이 들어간 릴리스로 올리면 이 주석은 필요 없다.
 - 리액티브(WebFlux, Spring Cloud Gateway) 대상은 pjacoco를 쓰지 않고 케이스마다 프로세스를 띄워 표준 JaCoCo로 잰다.

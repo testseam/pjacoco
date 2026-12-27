@@ -5,6 +5,11 @@
 > 완료 정의(DoD): 커버리지 대상 요구사항의 **모든 수용기준**이 통과하는 테스트 1개 이상과 대응한다. 테스트가
 > 아닌 방법으로 확인한 수용기준은 그 방법을 적는다.
 
+> **2026-12-28 갱신.** 이 문서를 쓴 뒤 같은 날 서블릿 필터 체인 연결을 3.x로 옮겼다
+> ([요구사항명세](2026-12-28-servlet-filter-weave-requirements.md)). 그 결과 EE-REQ-005(앱의 서블릿 필터가 테스트에
+> 기록되지 않는다는 제약)는 폐기했고, 003-2와 2장의 `keySource` 설명을 고쳤다. 1장과 5장, 6장의 리뷰 기록에 남은
+> "필터는 기록되지 않는다"는 서술은 `feat/empty-exec-option` 시점(v3.0.1의 동작)의 기록이다.
+
 ## 1. 배경
 
 agentic-bbtg의 평가 도구는 테스트 케이스마다 `<클래스>#<메서드>.exec`가 있는지 본다. 2026-12-27에 backend 서비스
@@ -15,9 +20,9 @@ agentic-bbtg의 평가 도구는 테스트 케이스마다 `<클래스>#<메서�
 | 요청 문서의 항목 | 건수 | 확인한 원인 | 이 문서에서 다루는가 |
 |---|---|---|---|
 | 1. 계측 대상이 아닌 코드가 응답 (400 요청 변환 실패, 405, 404, actuator) | 15 | 에이전트는 probe를 하나도 기록하지 않은 테스트를 쓰지 않는다(`TestStoreRegistry.persistClosed`). 의도된 동작이다. | 다룬다(EE-REQ-001~004, 006, 007) |
-| 1. 보안 필터의 거절 (order-service 5, spring-petclinic 4) | 9 | 두 서비스의 JWT 필터는 계측 대상 패키지에 있는 앱 코드다. 요청이 테스트에 연결되는 지점이 `HttpServlet.service`라서 그 앞의 서블릿 필터 코드는 어느 테스트에도 기록되지 않는다. "닿은 코드가 없다"가 아니라 "닿았는데 기록하지 못했다"이다. 평가 저장소에 남은 산출물에서도 확인된다: order-service의 테스트별 exec 210개와 spring-petclinic의 118개 가운데 필터 클래스가 든 파일은 없고, spring-petclinic의 `aggregate.exec`에는 있다. | 제약으로 고정한다(EE-REQ-005). 고치는 일은 범위 밖(5장) |
+| 1. 보안 필터의 거절 (order-service 5, spring-petclinic 4) | 9 | 두 서비스의 JWT 필터는 계측 대상 패키지에 있는 앱 코드다. 요청이 테스트에 연결되는 지점이 `HttpServlet.service`라서 그 앞의 서블릿 필터 코드는 어느 테스트에도 기록되지 않는다. "닿은 코드가 없다"가 아니라 "닿았는데 기록하지 못했다"이다. 평가 저장소에 남은 산출물에서도 확인된다: order-service의 테스트별 exec 210개와 spring-petclinic의 118개 가운데 필터 클래스가 든 파일은 없고, spring-petclinic의 `aggregate.exec`에는 있다. | 처음에는 제약으로 고정했다가(EE-REQ-005), 같은 날 필터 체인 연결을 넣어 고쳤다(5장) |
 | 2. 컨트롤러 안의 처리되지 않은 예외 (NPE, ClassCastException, HttpServerErrorException) | 3 | 세 건 모두 핸들러 메서드의 첫 줄에서 예외가 난다. JaCoCo는 메서드 첫 줄 앞에 probe를 두지 않으므로 기록된 probe가 0개다. 표준 JaCoCo도 같다. pjacoco의 결함이 아니다. | 재현 테스트로 고정한다(EE-REQ-002의 수용기준 3) |
-| 2. JWT 필터 안의 예외 (spring-petclinic) | 1 | 위 서블릿 필터와 같은 원인. | EE-REQ-005 |
+| 2. JWT 필터 안의 예외 (spring-petclinic) | 1 | 위 서블릿 필터와 같은 원인. | 위와 같다 |
 | 3. Kafka 컨슈머 스레드 (order-service) | 8 | 테스트가 레코드에 헤더를 넣지 않았고 에이전트에 `testKeyHeader`가 없었다. 설정으로 풀린다. 이 8건은 파일이 이미 있다: 그 대상 프로세스에서는 테스트가 하나씩 실행돼, 연결되지 않은 리스너의 probe가 그 테스트의 `droppedProbes`로 집계됐고(`classCount` 0, `droppedProbes` 1~47), 드롭이 있는 테스트는 원래 쓰인다. `emptyExec`는 이 8건에 아무것도 바꾸지 않는다. | 확인 테스트를 둔다(EE-REQ-008) |
 | 3. Spring Cloud Gateway (reactor-netty) | 주석 없음 | 리액티브 스택은 지원 범위 밖이다(README "범위"). | 범위 밖(5장) |
 
@@ -32,12 +37,10 @@ agentic-bbtg의 평가 도구는 테스트 케이스마다 `<클래스>#<메서�
 - **binary stop의 응답은 그대로 204다.** 응답 본문이 비어 있다는 계약을 바꾸지 않고, `persist`가 켜져 있을 때 디스크에
   `.exec`를 쓰는 것만 더한다. binary stop은 원래 사이드카를 쓰지 않으며 이 점도 그대로 둔다.
 - **사이드카에 "요청이 연결됐는가"를 따로 적지 않는다.** 기존 `keySource`가 구분한다. `control`만 있으면 그 테스트에
-  연결된 요청·메시지가 없었다는 뜻이다. 다음 경우가 모두 `control`이다: 테스트가 요청을 보내지 않았다, 요청에
-  testId가 없었다, 요청이 어떤 서블릿에도 도달하지 않았다(필터가 응답을 직접 썼고 오류 페이지로도 넘어가지 않았다),
-  트레이서(OTel/Brave)의 trace id가 있어 요청이 testId가 아니라 trace id로 연결됐다(`ServletAdvice`는 trace id를
-  `baggage`보다 먼저 본다. `testKeyHeader`로 준 헤더는 trace id보다 앞선다). 필터가 `sendError`로 거절해 컨테이너가
-  오류 페이지(`/error`)로 다시 디스패치하면 그 디스패치가 서블릿을 지나므로 `control,baggage`가 될 것이다(코드를 읽고
-  판단했고 실행해 확인하지 않았다).
+  연결된 요청·메시지가 없었다는 뜻이다. 다음 경우가 `control`이다: 테스트가 요청을 보내지 않았다, 요청에
+  testId가 없었다, 트레이서 모드(`traceKeyAutoCreate=true`)에서 요청이 testId가 아니라 trace id로 연결됐다
+  (`testKeyHeader`로 준 헤더는 trace id보다 앞선다). 요청은 필터 체인에 들어갈 때 연결되므로, 필터가 응답해 서블릿에
+  도달하지 않은 요청도 `control,baggage`다(필터 체인 연결 전의 v3.0.1에서는 `control`이었다).
 - **옵션을 켰을 때 기록이 없는 stop이 함께 바꾸는 두 가지.** 인-프로세스 stop도 완료된 테스트 수
   (`testsCompleted`)에 들어간다(제어 엔드포인트의 stop은 원래 기록이 없어도 셌다). 그리고 파일이 쓰였으므로 그 testId가
   "디스크에 있는 키"로 기억되어, 나중에 같은 키로 자동 생성되는 store는 그 파일을 잇는다(이어진 store).
@@ -103,8 +106,8 @@ agentic-bbtg의 평가 도구는 테스트 케이스마다 `<클래스>#<메서�
   헤더를 단 요청을 보냈고 그 요청이 서블릿에 도달했지만 probe를 기록하지 않았으면, Then 사이드카의 `keySource`는
   `control,baggage`다.
   [`EmptyExecForkedE2E#emptyExecWritesAHeaderOnlyExecAndASidecar`]
-- **003-2** When 테스트가 요청을 보내지 않았거나, 서블릿 앞의 필터가 응답을 직접 써서 요청이 어떤 서블릿에도
-  도달하지 않았으면(오류 페이지로의 디스패치 포함), Then `keySource`는 `control`이다.
+- **003-2** When 테스트가 요청을 보내지 않았으면, Then `keySource`는 `control`이다. 서블릿 앞의 필터(계측 대상이
+  아닌 것)가 응답해 probe가 기록되지 않은 요청은 003-1과 같이 `control,baggage`다.
   [같은 테스트(`EmptyIT#noRequest`, `EmptyIT#rejectedByLibraryFilter`), `EmptyTestPersistenceTest#emptyExecWritesExecAndSidecar`]
 - **003-3** Given 클래스는 없고 드롭이 집계된 테스트, When stop되면, Then 옵션과 관계없이 같은 파일이 쓰이고 사이드카에
   `classCount` 0, `droppedProbes` 1 이상, `recordedProbes` 0, 그리고 기본 임계값(`incompleteAttributionThreshold` 0.0)에서
@@ -120,22 +123,13 @@ agentic-bbtg의 평가 도구는 테스트 케이스마다 `<클래스>#<메서�
   `.json`이 생긴다. [`EmptyExecForkedE2E#emptyExecCoversBinaryStopAndTheInProcessApi`,
   `EmptyTestPersistenceTest#emptyExecCoversTheInProcessStop`]
 
-### EE-REQ-005 (Must) 문서에 적은 제약이 실제 동작과 같다: 앱의 서블릿 필터
+### EE-REQ-005 (폐기, 2026-12-28)
 
-README의 "기록이 없는 테스트" 절은 서블릿 필터의 코드가 테스트에 기록되지 않는다고 적는다. 이 동작이 바뀌면 테스트가
-실패해 문서를 함께 고치게 한다. 필터의 probe가 어디에 남는지는 그때 실행 중인 테스트의 수에 달려 있다. 테스트에
-연결되지 않은 probe는 실행 중인 테스트가 정확히 하나일 때만 그 테스트의 `droppedProbes`로 집계되고, 둘 이상이면
-어느 테스트에도 집계되지 않는다(`DropAttributor`).
-
-- **005-1** (병렬 실행) Given `emptyExec=true`와 `unattributedExec=true`, 계측 대상인 서블릿 필터가 직접 401로 응답하는
-  요청, 그리고 동시에 시작돼 있는 다른 테스트 하나, When 그 요청을 한 테스트로 실행하면, Then 그 테스트의 `.exec`에는
-  클래스 데이터가 없고 사이드카의 `keySource`는 `control`이며, 필터 클래스는 `_diagnostics/_ambiguous-*.exec`에 있다.
-  [`EmptyExecForkedE2E#anApplicationFilterIsOutsideTheTestsExec`]
-- **005-2** (직렬 실행) Given `unattributedExec=true`이고 `emptyExec`는 없으며 다른 테스트가 실행 중이 아닐 때,
-  When 같은 요청을 한 테스트로 실행하면, Then 그 테스트의 파일이 쓰이고(`.exec`에 클래스 데이터 없음) 사이드카에
-  `droppedProbes` 1 이상과 `incompleteAttribution` true가 있으며, 필터 클래스는 `_diagnostics/_single-active-*.exec`에
-  있다. 계측 대상이 아닌 필터가 응답한 테스트는 파일이 없다.
-  [`EmptyExecForkedE2E#withNoOtherTestRunningTheFilterCountsAsDrops`]
+"앱의 서블릿 필터는 테스트에 기록되지 않는다"는 제약을 테스트로 고정하던 요구사항이다. 필터 체인 연결이 들어와
+제약이 없어졌으므로 폐기했다. 그 테스트 둘은 반대 단언으로 고쳐
+[필터 체인 요구사항명세](2026-12-28-servlet-filter-weave-requirements.md)의 SFW-REQ-001로 옮겼다
+(`EmptyExecForkedE2E#anApplicationFilterThatAnswersIsInTheTestsExec`,
+`#withNoOtherTestRunningTheFilterIsRecordedNotDropped`).
 
 ### EE-REQ-006 (Must) 이미 파일이 있는 testId를 기록 없이 stop할 때
 
@@ -192,21 +186,23 @@ README의 "기록이 없는 테스트" 절은 서블릿 필터의 코드가 테�
 | EE-REQ-002 | 옵션이 없으면 stop은 지금과 같다 | `EmptyExecForkedE2E` (1), `EmptyTestPersistenceTest` (3), `ControlEndpointStopBinaryTest` (1) | Forked E2E, Unit | 🟢 green |
 | EE-REQ-003 | 사이드카로 기록 없음·손실·연결 여부를 구분한다 | `EmptyExecForkedE2E` (1), `EmptyTestPersistenceTest` (2) | Forked E2E, Unit | 🟢 green |
 | EE-REQ-004 | binary stop·인-프로세스 stop | `EmptyExecForkedE2E` (1), `ControlEndpointStopBinaryTest` (1), `EmptyTestPersistenceTest` (1) | Forked E2E, Unit | 🟢 green |
-| EE-REQ-005 | 앱 서블릿 필터의 제약이 문서와 같다 | `EmptyExecForkedE2E` (2) | Forked E2E | 🟢 green |
 | EE-REQ-006 | 이미 파일이 있는 testId의 기록 없는 stop | `EmptyTestPersistenceTest` (3), `ControlEndpointStopBinaryTest` (1) | Unit | 🟢 green |
 | EE-REQ-007 | 옵션 파싱 | `AgentOptionsParseWarningsTest` (1), Inspection | Unit, Inspection | 🟢 green |
 | EE-REQ-008 | Spring Kafka 어댑터와 `testKeyHeader` | `MessagingWeaveIT` (2) | Integration | 🟢 green |
-| EE-REQ-090 | 서블릿 필터 체인을 테스트에 연결 | — | — | 🔵 범위 밖 |
 | EE-REQ-091 | 리액티브(WebFlux, reactor-netty) 요청을 테스트에 연결 | — | — | 🔵 범위 밖 |
 
-커버리지 대상(Must) 8건 가운데 8건 green. 실행 기록(2026-12-28, JDK 11): `:agent:test`, `:agent:integrationTest`,
+EE-REQ-005(폐기)와 EE-REQ-090(다른 문서로 옮김)은 표에서 뺐다. 두 번호는 다시 쓰지 않는다.
+
+커버리지 대상(Must) 7건 가운데 7건 green. 실행 기록(2026-12-28, JDK 11): `:agent:test`, `:agent:integrationTest`,
 `:agent:e2eTest`, `:agent:e2eCondyTest`, `:agent:e2eJakartaTest`.
 
 ## 5. 범위 밖
 
-- **EE-REQ-090 서블릿 필터 체인.** `FilterChain.doFilter`를 함께 위빙하는 설계와 구현이 2026-12-12에
+- **EE-REQ-090 서블릿 필터 체인 (2026-12-28에 진행함).** 아래 이력을 확인한 뒤 사용자 지시로 3.x에 다시 넣었다.
+  요구사항은 [필터 체인 요구사항명세](2026-12-28-servlet-filter-weave-requirements.md)에 있다. 확인한 이력: `FilterChain.doFilter`를 함께 위빙하는 설계와 구현이 2026-12-12에
   `feat/servlet-filter-baggage` 브랜치에 만들어졌고(설계 문서
-  `docs/superpowers/specs/2026-12-12-servlet-filter-and-baggage-fallback-design.md`, 그 브랜치에만 있다), 같은 날
+  `docs/superpowers/specs/2026-12-12-servlet-filter-and-baggage-fallback-design.md`, 이 조사 시점에는 그 브랜치에만
+  있었다), 같은 날
   사전 릴리스 **`v2.1.0-rc.1`** 로 나갔다(태그와 `release/2.1.0-rc.1` 브랜치, Maven Central의 옛 이름
   `io.github.beltian.pjacoco:pjacoco-agent:2.1.0-rc.1`). 그러나 정식 `v2.1.0`(2026-12-18), `v3.0.0`, `v3.0.1`에는
   들어 있지 않다. 이력(2026-12-28 확인):
@@ -227,9 +223,8 @@ README의 "기록이 없는 테스트" 절은 서블릿 필터의 코드가 테�
     | 2.1.0 | 없음 | — |
     | 3.0.1 | 없음 | — |
 
-  그 뒤 main의 `ServletAdvice`가 바뀌어(`testKeyHeader`, 컨텍스트 고정) 그 커밋들은 그대로는 얹히지 않는다. 이 변경은
-  트레이서 키의 폴백 규칙도 함께 바꾸므로 따로 결정해 진행한다. 들어가면 EE-REQ-005의 테스트를 반대 단언으로
-  고친다.
+  그 뒤 main의 `ServletAdvice`가 바뀌어(`testKeyHeader`, 컨텍스트 고정) 그 커밋들은 그대로는 얹히지 않았고,
+  이식하면서 합쳤다(설계 문서 6장).
 - **EE-REQ-091 리액티브 스택.** 요청 하나가 여러 스레드의 콜백으로 나뉘어 실행되므로 서블릿처럼 진입·종료 한 쌍으로
   컨텍스트를 잡을 수 없다. 설계부터 필요한 일이다.
 - **메서드 첫 줄의 예외를 기록하기.** JaCoCo의 probe 배치에 따른 것이고 표준 JaCoCo 리포트도 같은 줄을 실행되지 않은

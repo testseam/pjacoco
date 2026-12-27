@@ -33,6 +33,10 @@ import org.junit.jupiter.api.io.TempDir;
  * first line, before any JaCoCo probe of the method. By default such a test leaves no file, which a
  * consumer cannot tell from a test that was never measured. {@code emptyExec=true} writes a valid exec
  * with no execution data, and a sidecar, for it.
+ *
+ * <p>The same child also shows what is NOT such a case: a servlet filter that belongs to the
+ * application and answers by itself is recorded for the test, because a request is bound to its test
+ * where it enters the filter chain.
  */
 @Tag("e2e")
 class EmptyExecForkedE2E {
@@ -167,8 +171,8 @@ class EmptyExecForkedE2E {
                 sidecar(out, "EmptyIT#firstLineThrows"));
         assertTrue(sidecar(out, "EmptyIT#noRequest").contains("\"keySource\":\"control\""),
                 sidecar(out, "EmptyIT#noRequest"));
-        // ... which is also what a request shows that a filter answered before it reached a servlet
-        assertTrue(sidecar(out, "EmptyIT#rejectedByLibraryFilter").contains("\"keySource\":\"control\""),
+        // a request that a filter answered before it reached a servlet was bound to the test as well
+        assertTrue(sidecar(out, "EmptyIT#rejectedByLibraryFilter").contains("\"keySource\":\"control,baggage\""),
                 sidecar(out, "EmptyIT#rejectedByLibraryFilter"));
 
         // Tests that did record are written as before.
@@ -191,56 +195,78 @@ class EmptyExecForkedE2E {
         assertTrue(sidecar(out, "EmptyIT#inProcess").contains("\"classCount\":0"), log);
     }
 
-    /**
-     * Known limitation, pinned so that it is noticed when it changes: a request is bound to its test
-     * where it enters {@code HttpServlet.service}, so a servlet filter of the application runs before
-     * that point and its coverage reaches no test. With {@code emptyExec=true} such a test gets a
-     * header-only exec although application code ran for it; the code shows up in the diagnostics only.
-     * When filter chains are woven as well, this test must assert the opposite.
-     */
-    @Test
-    @DisplayName("EE-REQ-005: an application filter that answers by itself is not in the test's exec (known limitation)")
-    void anApplicationFilterIsOutsideTheTestsExec(@TempDir Path tmp) throws Exception {
-        Path out = tmp.resolve("filter");
-        String log = runChild(out, tmp, ",emptyExec=true");
+    // ---- servlet filters of the application (SFW-REQ-001..003) ------------------------------------
+    // A request is bound to its test where it enters the filter chain, so a filter of the application
+    // is recorded for the test, also when it answers by itself and no servlet is reached.
 
-        assertHeaderOnlyExec(out, "EmptyIT#rejectedByAppFilter", log);
-        assertTrue(sidecar(out, "EmptyIT#rejectedByAppFilter").contains("\"keySource\":\"control\""), log);
-        assertTrue(classes(diagnostic(out, "_ambiguous")).contains(APP_FILTER),
-                "the filter did run, and its probes went to the diagnostics\n" + log);
+    @Test
+    @DisplayName("SFW-REQ-001: an application filter that answers by itself is recorded in the test's exec")
+    void anApplicationFilterThatAnswersIsInTheTestsExec(@TempDir Path tmp) throws Exception {
+        Path out = tmp.resolve("filter");
+        String log = runChild(out, tmp, "");
+
+        assertTrue(classes(out.resolve("EmptyIT#rejectedByAppFilter.exec")).contains(APP_FILTER), log);
+        String json = sidecar(out, "EmptyIT#rejectedByAppFilter");
+        assertTrue(json.contains("\"keySource\":\"control,baggage\""), json);
+        assertFalse(json.contains("droppedProbes"), json);
+        assertFalse(diagnosticClasses(out, "_ambiguous").contains(APP_FILTER),
+                "nothing of the filter is left unattributed\n" + log);
+        assertFalse(classes(out.resolve("EmptyIT#rejectedByAppFilter.exec")).contains(HANDLERS),
+                "the servlet behind the filter was not reached\n" + log);
+        assertFalse(classes(out.resolve("EmptyIT#ok.exec")).contains(APP_FILTER),
+                "and the filter is in no other test's exec\n" + log);
+        assertFalse(Files.exists(out.resolve("EmptyIT#bystander.exec")),
+                "nor in the test that was running beside it the whole time\n" + log);
     }
 
-    /**
-     * The same limitation in a serial suite: with no other test running, the filter's probes are counted
-     * as {@code droppedProbes} of the test, so its files are written with or without {@code emptyExec},
-     * and they say that coverage was lost.
-     */
     @Test
-    @DisplayName("EE-REQ-005: with only this test running, the application filter shows as droppedProbes of the test")
-    void withNoOtherTestRunningTheFilterCountsAsDrops(@TempDir Path tmp) throws Exception {
+    @DisplayName("SFW-REQ-001: with only this test running, the application filter is recorded, not counted as dropped")
+    void withNoOtherTestRunningTheFilterIsRecordedNotDropped(@TempDir Path tmp) throws Exception {
         Path out = tmp.resolve("solo");
         String log = runChild(out, tmp, "", "solo");
 
-        assertHeaderOnlyExec(out, "EmptyIT#rejectedByAppFilter", log);
-        String json = sidecar(out, "EmptyIT#rejectedByAppFilter");
-        assertTrue(json.contains("\"classCount\":0"), json);
-        assertTrue(json.contains("\"recordedProbes\":0"), json);
-        assertTrue(json.matches(".*\"droppedProbes\":[1-9][0-9]*.*"), json);
-        assertTrue(json.contains("\"incompleteAttribution\":true"), json);
-        assertTrue(classes(diagnostic(out, "_single-active")).contains(APP_FILTER), log);
+        assertTrue(classes(out.resolve("EmptyIT#rejectedByAppFilter.exec")).contains(APP_FILTER), log);
+        assertFalse(sidecar(out, "EmptyIT#rejectedByAppFilter").contains("droppedProbes"),
+                sidecar(out, "EmptyIT#rejectedByAppFilter"));
+        assertFalse(diagnosticClasses(out, "_single-active").contains(APP_FILTER), log);
         // a test whose request reached no application code still leaves no file
         assertFalse(Files.exists(out.resolve("EmptyIT#rejectedByLibraryFilter.exec")), log);
         assertFalse(Files.exists(out.resolve("EmptyIT#rejectedByLibraryFilter.json")), log);
     }
 
-    /** The one {@code _diagnostics/<name>-<pid>-<nonce>.exec} the child wrote for {@code name}. */
-    private static Path diagnostic(Path out, String name) throws Exception {
+    @Test
+    @DisplayName("SFW-REQ-003: a request that names its test in the testKeyHeader is bound at the filter chain too")
+    void theTestKeyHeaderBindsTheFilterToo(@TempDir Path tmp) throws Exception {
+        Path out = tmp.resolve("header");
+        String log = runChild(out, tmp, ",testKeyHeader=X-Test-Id", "header");
+
+        assertTrue(classes(out.resolve("EmptyIT#rejectedByAppFilter.exec")).contains(APP_FILTER), log);
+        assertTrue(sidecar(out, "EmptyIT#rejectedByAppFilter").contains("\"keySource\":\"control,header\""),
+                sidecar(out, "EmptyIT#rejectedByAppFilter"));
+        assertTrue(classes(out.resolve("EmptyIT#ok.exec")).contains(HANDLERS), log);
+        assertFalse(classes(out.resolve("EmptyIT#ok.exec")).contains(APP_FILTER), log);
+    }
+
+    @Test
+    @DisplayName("SFW-REQ-002: a unit test of a filter with a hand-made chain keeps its in-process context after the chain")
+    void aFilterUnitTestKeepsItsInProcessContext(@TempDir Path tmp) throws Exception {
+        Path out = tmp.resolve("unit");
+        String log = runChild(out, tmp, "");
+
+        Set<String> recorded = classes(out.resolve("EmptyIT#inProcessFilter.exec"));
+        assertTrue(recorded.contains(APP_FILTER), "the filter under test\n" + log);
+        assertTrue(recorded.contains(HANDLERS),
+                "and the code the test ran after the chain returned: the chain is not a request of its own\n" + log);
+    }
+
+    /** The classes with hits in the diagnostic exec {@code name}, or none if the child wrote no such file. */
+    private static Set<String> diagnosticClasses(Path out, String name) throws Exception {
         Path dir = out.resolve("_diagnostics");
-        List<Path> found = new ArrayList<Path>();
+        Set<String> names = new HashSet<String>();
+        if (!Files.isDirectory(dir)) return names;
         try (DirectoryStream<Path> files = Files.newDirectoryStream(dir, name + "-*.exec")) {
-            for (Path f : files) found.add(f);
+            for (Path f : files) names.addAll(classes(f));
         }
-        assertEquals(1, found.size(), name + " diagnostics in " + dir + ": " + found);
-        return found.get(0);
+        return names;
     }
 }

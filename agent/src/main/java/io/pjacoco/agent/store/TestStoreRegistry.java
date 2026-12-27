@@ -185,6 +185,8 @@ public final class TestStoreRegistry {
     public boolean hasEverHadStore() { return everHadStore; }
     /** True if any test store is currently active (collection window open). */
     public boolean hasActive() { return !stores.isEmpty(); }
+    /** True when tracer-mode auto-creation is enabled ({@code traceKeyAutoCreate=true}). */
+    public boolean isTraceKeyAutoCreate() { return traceKeyAutoCreate; }
 
     /**
      * Tracer-mode lookup: if {@code traceKeyAutoCreate} is enabled and the key is not yet registered,
