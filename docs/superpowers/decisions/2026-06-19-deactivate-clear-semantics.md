@@ -1,4 +1,9 @@
 # 결정 기록 — ServletAdvice.deactivate() 컨텍스트 정리 의미
+> **2026-12-28 덧붙임.** 필터 체인(`FilterChain.doFilter`)도 위빙하게 되어, 이 문서가 "기존 한계"라고 적은
+> `service()` 종료 뒤의 필터 코드가 이제 테스트에 기록된다. 무조건 지우는 시점은 `service()` 종료에서 디스패치의
+> 최외곽 종료로 옮겨졌고, 서블릿에 도달하지 않고 스스로 연결하지도 않은 체인만 예외다. 내용은
+> `docs/superpowers/specs/2026-12-12-servlet-filter-and-baggage-fallback-design.md` 6.3과
+> `docs/superpowers/requirements/2026-12-28-servlet-filter-weave-requirements.md`의 SFW-REQ-002에 있다.
 
 > 상태: **결정됨(accepted) · 구현 완료** · 날짜: 2026-06-19 · 범위: C1(trace-context per-test coverage) · 관련 REQ: REQ-001, REQ-006, REQ-008(중 ServletAdvice만), REQ-009
 > 결정 경위: subagent-driven 구현 중 발견 → 비서 위임(deferred, record `b4d60288`) → 사용자 승인(권고대로 진행 + 이력 문서화).

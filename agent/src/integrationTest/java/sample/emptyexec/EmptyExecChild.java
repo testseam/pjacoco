@@ -38,13 +38,17 @@ import sample.emptyexec.app.Handlers;
  *   <li>{@code EmptyIT#noRequest} — the test sends nothing;</li>
  *   <li>{@code EmptyIT#binaryStop} — sends nothing and stops with {@code format=binary&persist=true};</li>
  *   <li>{@code EmptyIT#inProcess} — the in-JVM API ({@code CoverageControl}) with no code run;</li>
+ *   <li>{@code EmptyIT#inProcessFilter} — the in-JVM API around a unit test of a filter: the filter is
+ *       called with a hand-made {@code FilterChain} and no servlet, then application code runs;</li>
  *   <li>{@code EmptyIT#ok} — an ordinary request (HTTP 200).</li>
  * </ul>
  *
  * {@code EmptyIT#bystander} stays started for the whole run, as another test of a parallel suite
  * would: with two tests active, a probe that fires outside any request is not counted against either.
  * With the argument {@code solo} there is no bystander, as in a serial suite: such a probe is then
- * counted in the {@code droppedProbes} of the one test that is running.
+ * counted in the {@code droppedProbes} of the one test that is running. With the argument
+ * {@code header} the requests name their test in the {@code X-Test-Id} header (agent option
+ * {@code testKeyHeader=X-Test-Id}) instead of {@code baggage}.
  */
 public final class EmptyExecChild {
     private EmptyExecChild() {}
@@ -81,8 +85,43 @@ public final class EmptyExecChild {
         }
     }
 
+    /** A hand-made chain as a unit test of a filter uses one (Spring's MockFilterChain is such a class). */
+    public static final class StubChain implements FilterChain {
+        @Override public void doFilter(ServletRequest request, ServletResponse response) { }
+    }
+
+    /** An HttpServletRequest whose only content is an {@code X-Auth} header. */
+    private static HttpServletRequest stubRequest() {
+        return (HttpServletRequest) java.lang.reflect.Proxy.newProxyInstance(
+                EmptyExecChild.class.getClassLoader(), new Class<?>[] {HttpServletRequest.class},
+                new java.lang.reflect.InvocationHandler() {
+                    @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+                        if ("getHeader".equals(method.getName()) && "X-Auth".equals(args[0])) return "t";
+                        return defaultValue(method.getReturnType());
+                    }
+                });
+    }
+
+    private static HttpServletResponse stubResponse() {
+        return (HttpServletResponse) java.lang.reflect.Proxy.newProxyInstance(
+                EmptyExecChild.class.getClassLoader(), new Class<?>[] {HttpServletResponse.class},
+                new java.lang.reflect.InvocationHandler() {
+                    @Override public Object invoke(Object proxy, java.lang.reflect.Method method, Object[] args) {
+                        return defaultValue(method.getReturnType());
+                    }
+                });
+    }
+
+    private static Object defaultValue(Class<?> type) {
+        if (type == boolean.class) return Boolean.FALSE;
+        if (type == int.class) return Integer.valueOf(0);
+        if (type == long.class) return Long.valueOf(0L);
+        return null;
+    }
+
     private static String controlBase;
     private static String appBase;
+    private static boolean testKeyHeader;
 
     public static void main(String[] args) throws Exception {
         controlBase = "http://127.0.0.1:" + System.getProperty("pjacoco.control-port");
@@ -99,7 +138,9 @@ public final class EmptyExecChild {
         server.start();
         try {
             appBase = "http://127.0.0.1:" + server.getURI().getPort();
-            boolean solo = args.length > 0 && "solo".equals(args[0]);
+            java.util.List<String> modes = java.util.Arrays.asList(args);
+            boolean solo = modes.contains("solo");
+            testKeyHeader = modes.contains("header");
             if (!solo) control("start", "EmptyIT#bystander", "");
 
             request("EmptyIT#firstLineThrows", "/first-line-throw");
@@ -124,6 +165,21 @@ public final class EmptyExecChild {
             inProcess.start();
             inProcess.join();
 
+            Thread filterUnitTest = new Thread(new Runnable() {
+                @Override public void run() {
+                    try {
+                        CoverageControl.activate("EmptyIT#inProcessFilter", null);
+                        new AppAuthFilter().doFilter(stubRequest(), stubResponse(), new StubChain());
+                        Handlers.ok();              // the rest of the "test method", after the chain returned
+                        CoverageControl.deactivate("EmptyIT#inProcessFilter", "passed");
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            });
+            filterUnitTest.start();
+            filterUnitTest.join();
+
             if (!solo) control("stop", "EmptyIT#bystander", "&result=passed");
         } finally {
             server.stop();
@@ -135,7 +191,11 @@ public final class EmptyExecChild {
     private static void request(String testId, String path) throws Exception {
         control("start", testId, "");
         HttpURLConnection conn = (HttpURLConnection) new URL(appBase + path).openConnection();
-        conn.setRequestProperty("baggage", "test.id=" + testId);
+        if (testKeyHeader) {
+            conn.setRequestProperty("X-Test-Id", testId);
+        } else {
+            conn.setRequestProperty("baggage", "test.id=" + testId);
+        }
         int status = conn.getResponseCode();
         drain(conn);
         System.out.println("STATUS " + testId + " " + status);

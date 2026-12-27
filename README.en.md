@@ -342,9 +342,14 @@ management:
       remote-fields: test.id
 ```
 
-**Priority / conflict rule.** When the tracer path is active (the current thread has a valid trace
-context), none of the headers above becomes the store key — the key is always the traceId, and the header
-fallback applies only when there is no tracer context. Within the fallback, even when one request carries
+**Priority / conflict rule.** With `traceKeyAutoCreate=true`, when the tracer path is active (the current
+thread has a valid trace context), none of the headers above becomes the store key — the key is always the
+traceId, and the header fallback applies only when there is no tracer context. With `traceKeyAutoCreate`
+off (the default), a request is bound by the headers above even if the application has a tracer. The only
+exception is a test that was started under that traceId while the scope of that trace is already open when
+the request enters the filter chain (up to v3.0.1 the headers were not read in an application with a tracer:
+with the default settings the request was bound to no test, and with `autoRegister=true` it was recorded
+into an exec named after the traceId). Within the fallback, even when one request carries
 several of the headers, the first valid value is taken in the order `baggage` (W3C) > `test.id` >
 `baggage-test.id`.
 
@@ -610,12 +615,11 @@ With a build plugin, pass it through `agentOptions` (Gradle
   that does have `droppedProbes` is not a test that recorded nothing but a test that lost coverage (the files
   of such a test are written with or without the option).
 - A `keySource` of `control,baggage` or `control,header` means a request was bound to the test and recorded
-  no probe. Just `control` means no request or message was bound to the test at all. That covers these
-  cases: the test sent no request; the request carried no testId; a filter wrote the answer itself, so the
-  request reached no servlet; a tracer (OTel/Brave) is active, so the request was bound by its trace id and
-  not by the testId (a header named by `testKeyHeader` wins over the trace id). If a filter rejects with
-  `sendError` and the container dispatches again to an error page, that dispatch passes a servlet, so the
-  value can be `control,baggage`.
+  no probe. That includes a request a servlet filter answered before it reached a servlet (a request is
+  bound where it enters the filter chain). Just `control` means no request or message was bound to the test
+  at all: the test sent no request; the request carried no testId; or, with `traceKeyAutoCreate=true`, a
+  tracer (OTel/Brave) is active, so the request was bound by its trace id and not by the testId (a header
+  named by `testKeyHeader` wins over the trace id).
 - The answer to a binary stop (`format=binary`) stays 204. With `persist` on (the default) the `.exec` is
   written to disk.
 - It also applies to tests on the in-process path (`PjacocoInProcessExtension`, JUnit 4 auto mode).
@@ -636,19 +640,24 @@ A test that did send a request records nothing in these cases:
 |---|---|
 | Code that is not instrumented answers | A framework filter's 401/403 (Spring Security), a 400 from request conversion, a 405, a 404 for an unknown path, an actuator endpoint. Only code outside `includes` ran. |
 | The handler throws on its first line | JaCoCo puts no probe before the first line of a method. An exception on the first line leaves no probe of that method recorded. If it is thrown on a later line, the probes passed before it are recorded (JaCoCo puts probes at branches and in front of lines that contain a method call). The standard JaCoCo agent behaves the same. |
-| A servlet filter of the application answers by itself | See the limitation below. |
 | The code runs outside the request thread | Message consumers are bound with `testKeyHeader`, see [Per-test attribution of message listeners](#per-test-attribution-of-message-listeners-including-batches). For work handed to another thread see [Tracer trace-context consumption](#tracer-trace-context-consumption-async-per-test-coverage). |
 
-**Limitation: the code of servlet filters is not recorded for a test.** A request is bound to its test
-where it enters `HttpServlet.service`. A servlet filter runs before that, so its code reaches no test's
-exec even if the application wrote it (a JWT filter, for example). The filter's code is also missing from
-requests that go on to a controller. How a test is written whose request such a filter answers with 401
-depends on how many tests are running at that moment. With two or more running (a parallel suite) the
-filter's probes are counted for no test, so under `emptyExec=true` the test is written as one that recorded
-nothing. With only that test running (a serial suite) the filter's probes are counted as its
-`droppedProbes`, so with or without the option its files are written with no class and with
-`droppedProbes`. Either way those probes are in the whole-run aggregate file (`aggregate.exec`), and with
-`unattributedExec=true` they can be seen under `_diagnostics/`.
+**The code of servlet filters is recorded for the test of the request** (not in v3.0.1; from the release
+after it). A request is bound to its test where it enters the filter chain (`FilterChain.doFilter`), so the
+code of the filters in front of the servlet (Spring Security, a JWT filter of the application), a path on
+which a filter answers 401/403 by itself, and the filter code that runs after the servlet all reach that
+test's exec. Up to v3.0.1 a request was bound in `HttpServlet.service`, and filter code reached no test. A
+unit test that calls a filter directly in the test JVM (`filter.doFilter(req, res, new MockFilterChain())`)
+keeps the test context of the in-process path. Things to know:
+
+- Code that runs after the controller's answer has been sent (filter code after `chain.doFilter`, an
+  interceptor's `afterCompletion`) may still be running when the client has the response. A test that calls
+  `stop` as soon as it has the response can miss that part.
+- Binding and counting are per dispatch, not per request. If a filter rejects with `sendError` and the
+  container dispatches again to an error page (`/error`), counters such as `fallbackActivations` rise twice
+  for that request.
+- With `traceKeyAutoCreate=true` a request is bound when its trace scope opens. The code of filters that run
+  before the filter that opens it (Spring Boot's `ServerHttpObservationFilter`) is not recorded.
 
 **Limitation: reactive (WebFlux, reactor-netty) applications cannot have requests bound to tests.** This
 includes Spring Cloud Gateway (`spring-cloud-starter-gateway-server-webflux`). See [Scope](#scope).
