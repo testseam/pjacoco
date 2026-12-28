@@ -1,6 +1,6 @@
 plugins {
     java
-    id("dev.testseam.pjacoco") version "3.0.1"
+    id("dev.testseam.pjacoco") version "3.0.2"
 }
 
 repositories {
@@ -8,7 +8,7 @@ repositories {
     mavenCentral()
 }
 
-val pjacocoVersion = "3.0.1"
+val pjacocoVersion = "3.0.2"
 dependencies {
     testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:$pjacocoVersion")
     testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit4:$pjacocoVersion")

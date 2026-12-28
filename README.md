@@ -81,7 +81,7 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 > - **Maven 의존성·Maven 플러그인:** 옛 좌표에 3.x 버전으로 올리면 relocation POM이 새 좌표로 넘겨 줍니다
 >   (Maven·Gradle 모두 따라감, 빌드 로그에 relocation 경고). 경고를 없애려면 groupId를 바꾸세요.
 > - **Gradle 플러그인 id:** Plugin Portal에는 id 이전 기능이 없어 옛 id는 **2.1.0이 마지막**입니다.
->   `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`로 바꿔야 3.x를 받습니다.
+>   `plugins { id("dev.testseam.pjacoco") version "3.0.2" }`로 바꿔야 3.x를 받습니다.
 > - 같은 빌드에 옛 좌표 2.x와 새 좌표 3.x가 함께 들어오면 groupId가 달라 충돌로 잡히지 않고 클래스가
 >   두 번 실립니다. 모두 새 좌표로 맞추세요.
 >
@@ -93,7 +93,7 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 > maven-plugin)는 Maven Central에서 바로 resolve됩니다 — **Maven 사용자는 아래 예시를 그대로 복사해
 > 쓰면 됩니다.** 별도 저장소 설정 불필요.
 >
-> ✅ **Gradle Plugin Portal 공개 완료:** `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`
+> ✅ **Gradle Plugin Portal 공개 완료:** `plugins { id("dev.testseam.pjacoco") version "3.0.2" }`
 > 가 Portal에서 바로 resolve됩니다 — 별도 설정 없이 아래 예시를 그대로 사용하세요.
 >
 > (소스 전체를 로컬 설치하려면 `./scripts/install-local.sh` — agent·testkit·플러그인 2종을 한 번에 설치)
@@ -104,11 +104,11 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 >
 > ```bash
 > # v1.4.1+ jar에는 POM이 내장돼 있어 GAV 지정 없이 설치됩니다. 순서: agent 먼저(플러그인·킷이 참조).
-> mvn install:install-file -Dfile=pjacoco-agent-3.0.1.jar \
->   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.1 -Dpackaging=jar   # agent는 shaded jar라 GAV 지정
-> mvn install:install-file -Dfile=pjacoco-testkit-3.0.1.jar            # POM 내장
-> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.1.jar     # POM 내장 (testkit-core를 transitive로 끌어옴)
-> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.1.jar       # POM 내장
+> mvn install:install-file -Dfile=pjacoco-agent-3.0.2.jar \
+>   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.2 -Dpackaging=jar   # agent는 shaded jar라 GAV 지정
+> mvn install:install-file -Dfile=pjacoco-testkit-3.0.2.jar            # POM 내장
+> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.2.jar     # POM 내장 (testkit-core를 transitive로 끌어옴)
+> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.2.jar       # POM 내장
 > ```
 > ≤1.4.0 릴리스 jar에는 testkit POM이 없어 stub POM으로 설치되며, 그 경우 `pjacoco-testkit`(core)를
 > 의존성에 **직접** 추가해야 합니다.
@@ -123,15 +123,15 @@ JaCoCo는 **per-test 분리를 위해 설계되지 않았습니다.** 런타임 
 **Gradle** (`build.gradle.kts`):
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.1" }
+plugins { id("dev.testseam.pjacoco") version "3.0.2" }
 
 pjacoco {
     includes.set(listOf("com.example.*"))
     attachTo.set(listOf("integrationTest"))   // 이 테스트 태스크 JVM에 에이전트 + control-url 자동 주입
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.1")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.2")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.2")
 }
 ```
 
@@ -164,7 +164,7 @@ class OwnerBlackBoxIT {
 
 ```xml
 <plugin>
-  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.1</version>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.2</version>
   <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
   <configuration><includes><include>com.example.*</include></includes></configuration>
 </plugin>
@@ -207,14 +207,14 @@ JUnit 5 익스텐션이 스위트 전체에 자동 적용됩니다(애너테이�
 > 로컬 설치 불필요.
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.1" }
+plugins { id("dev.testseam.pjacoco") version "3.0.2" }
 
 pjacoco {
     attachTo.set(listOf("test"))          // 에이전트를 주입할 테스트 태스크 이름
     includes.set(listOf("com.example.*")) // 인-프로세스 경로는 control-url 불필요
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")   // JUnit 5 자동 적용
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.2")   // JUnit 5 자동 적용
     // JUnit 4는 에이전트만으로 동작 — 의존성·@Rule 불필요
 }
 ```
@@ -576,7 +576,7 @@ coverage/_scheduled/
 테스트가 `start`와 `stop` 사이에 계측된 코드의 probe를 하나도 기록하지 않으면, 에이전트는 기본으로 그
 테스트의 `.exec`와 `.json`을 쓰지 않습니다. 파일이 없다는 사실만으로는 "측정했는데 기록된 코드가 없다"와
 "측정하지 못했다"를 구분할 수 없습니다. 에이전트 옵션 `emptyExec=true`를 주면 이런 테스트에도 파일을
-씁니다(v3.0.1에는 없고 그다음 릴리스부터).
+씁니다(v3.0.2부터).
 
 ```bash
 java -javaagent:pjacoco-agent.jar=destdir=coverage,port=6310,includes=com.example.*,emptyExec=true \
@@ -617,7 +617,7 @@ testId의 `start`/`stop`을 받으면, 그 테스트의 코드를 실행하지 �
 | 핸들러가 첫 줄에서 예외 | JaCoCo는 메서드의 첫 줄 앞에 probe를 두지 않습니다. 첫 줄에서 예외가 나면 그 메서드의 probe가 하나도 기록되지 않습니다. 뒤쪽 줄에서 나면 그 전에 지나간 probe까지 기록됩니다(JaCoCo는 분기와, 메서드 호출이 있는 줄의 앞에 probe를 둡니다). 표준 JaCoCo 에이전트도 같습니다. |
 | 요청 스레드 밖에서 실행 | 메시지 컨슈머는 [메시지 리스너의 테스트별 귀속](#메시지-리스너의-테스트별-귀속-배치-포함)의 `testKeyHeader`로 연결합니다. 다른 스레드로 넘긴 작업은 [트레이서 trace context 소비](#트레이서-trace-context-소비-비동기-per-test-커버리지)를 참고하세요. |
 
-**서블릿 필터의 코드는 그 요청의 테스트에 기록됩니다** (v3.0.1에는 없고 그다음 릴리스부터). 요청은 필터 체인
+**서블릿 필터의 코드는 그 요청의 테스트에 기록됩니다** (v3.0.2부터). 요청은 필터 체인
 (`FilterChain.doFilter`)에 들어갈 때 테스트에 연결되므로, 서블릿 앞에서 실행되는 필터(Spring Security, 앱이 만든
 JWT 필터)의 코드와 필터가 401/403으로 직접 응답한 경로, 서블릿이 끝난 뒤의 필터 코드가 모두 그 테스트의 exec에
 들어갑니다. v3.0.1까지는 요청이 `HttpServlet.service`에서 연결되어 필터의 코드가 어느 테스트에도 들어가지
@@ -649,7 +649,7 @@ JWT 필터)의 코드와 필터가 401/403으로 직접 응답한 경로, 서블
 
 ```bash
 # 특정 버전 받기 (버전은 Releases 페이지에서 확인)
-wget https://github.com/testseam/pjacoco/releases/download/v3.0.1/pjacoco-agent-3.0.1.jar
+wget https://github.com/testseam/pjacoco/releases/download/v3.0.2/pjacoco-agent-3.0.2.jar
 # 또는 gh CLI로 최신 릴리스에서 받기
 gh release download --repo testseam/pjacoco --pattern 'pjacoco-agent-*.jar'
 # 또는 직접 빌드 (JDK 17+ 필요; 산출물은 Java 8 호환)
