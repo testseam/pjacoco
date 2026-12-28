@@ -85,7 +85,7 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 >   a relocation POM forwards to the new coordinates (Maven and Gradle both follow it, with a relocation
 >   warning in the build log). Change the groupId to silence the warning.
 > - **Gradle plugin id:** the Plugin Portal cannot relocate plugin ids, so the old id stops at **2.1.0**.
->   Switch to `plugins { id("dev.testseam.pjacoco") version "3.0.1" }` to get 3.x.
+>   Switch to `plugins { id("dev.testseam.pjacoco") version "3.0.2" }` to get 3.x.
 > - If one build pulls in both old-coordinate 2.x and new-coordinate 3.x, the differing groupIds are not
 >   seen as a conflict and the classes load twice. Move everything to the new coordinates.
 >
@@ -96,7 +96,7 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 > the four testkits, and the maven-plugin) resolve straight from Maven Central — **Maven users can
 > copy the examples below verbatim.** No extra repository configuration needed.
 >
-> ✅ **Published on the Gradle Plugin Portal:** `plugins { id("dev.testseam.pjacoco") version "3.0.1" }`
+> ✅ **Published on the Gradle Plugin Portal:** `plugins { id("dev.testseam.pjacoco") version "3.0.2" }`
 > resolves straight from the Portal — copy the examples below verbatim, no extra setup.
 >
 > (To install everything from source in one step: `./scripts/install-local.sh`.)
@@ -108,11 +108,11 @@ Test harness                          Target app JVM  (-javaagent:pjacoco-agent.
 >
 > ```bash
 > # v1.4.1+ jars embed their POMs, so they install without GAV flags. Order: agent first (the plugin and testkits reference it).
-> mvn install:install-file -Dfile=pjacoco-agent-3.0.1.jar \
->   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.1 -Dpackaging=jar   # agent is a shaded jar, so pass the GAV
-> mvn install:install-file -Dfile=pjacoco-testkit-3.0.1.jar            # embedded POM
-> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.1.jar     # embedded POM (pulls testkit-core transitively)
-> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.1.jar       # embedded POM
+> mvn install:install-file -Dfile=pjacoco-agent-3.0.2.jar \
+>   -DgroupId=dev.testseam.pjacoco -DartifactId=pjacoco-agent -Dversion=3.0.2 -Dpackaging=jar   # agent is a shaded jar, so pass the GAV
+> mvn install:install-file -Dfile=pjacoco-testkit-3.0.2.jar            # embedded POM
+> mvn install:install-file -Dfile=pjacoco-testkit-junit5-3.0.2.jar     # embedded POM (pulls testkit-core transitively)
+> mvn install:install-file -Dfile=pjacoco-maven-plugin-3.0.2.jar       # embedded POM
 > ```
 > ≤1.4.0 release jars carry no testkit POMs, so they install with stub POMs — in that case add
 > `pjacoco-testkit` (core) to your dependencies **manually**.
@@ -127,15 +127,15 @@ examples: [`samples/gradle-sample`](samples/gradle-sample) · [`samples/maven-sa
 **Gradle** (`build.gradle.kts`):
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.1" }
+plugins { id("dev.testseam.pjacoco") version "3.0.2" }
 
 pjacoco {
     includes.set(listOf("com.example.*"))
     attachTo.set(listOf("integrationTest"))   // inject the agent + control-url into this test JVM
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.1")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.2")
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-restassured:3.0.2")
 }
 ```
 
@@ -170,7 +170,7 @@ class OwnerBlackBoxIT {
 
 ```xml
 <plugin>
-  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.1</version>
+  <groupId>dev.testseam.pjacoco</groupId><artifactId>pjacoco-maven-plugin</artifactId><version>3.0.2</version>
   <executions><execution><goals><goal>prepare-agent</goal></goals></execution></executions>
   <configuration><includes><include>com.example.*</include></includes></configuration>
 </plugin>
@@ -211,14 +211,14 @@ Maven you enable it via `junit-platform.properties` (covered under "JUnit 5 auto
 below). JUnit 4 is handled by the agent, so it needs no `@Rule` either.
 
 ```kotlin
-plugins { id("dev.testseam.pjacoco") version "3.0.1" }
+plugins { id("dev.testseam.pjacoco") version "3.0.2" }
 
 pjacoco {
     attachTo.set(listOf("test"))          // the test task(s) to inject the agent into
     includes.set(listOf("com.example.*")) // the in-process path needs no control-url
 }
 dependencies {
-    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.1")   // JUnit 5 applied automatically
+    testImplementation("dev.testseam.pjacoco:pjacoco-testkit-junit5:3.0.2")   // JUnit 5 applied automatically
     // JUnit 4 works from the agent alone — no dependency, no @Rule
 }
 ```
@@ -599,7 +599,7 @@ Design and rationale (Korean): [`docs/superpowers/specs/2026-12-22-batch-and-sch
 If a test records no probe of instrumented code between `start` and `stop`, the agent by default writes
 neither its `.exec` nor its `.json`. A missing file alone does not say whether the test was measured and
 recorded nothing, or was not measured. With the agent option `emptyExec=true` such a test is written as
-well (not in v3.0.1; from the release after it).
+well (from v3.0.2).
 
 ```bash
 java -javaagent:pjacoco-agent.jar=destdir=coverage,port=6310,includes=com.example.*,emptyExec=true \
@@ -642,8 +642,7 @@ A test that did send a request records nothing in these cases:
 | The handler throws on its first line | JaCoCo puts no probe before the first line of a method. An exception on the first line leaves no probe of that method recorded. If it is thrown on a later line, the probes passed before it are recorded (JaCoCo puts probes at branches and in front of lines that contain a method call). The standard JaCoCo agent behaves the same. |
 | The code runs outside the request thread | Message consumers are bound with `testKeyHeader`, see [Per-test attribution of message listeners](#per-test-attribution-of-message-listeners-including-batches). For work handed to another thread see [Tracer trace-context consumption](#tracer-trace-context-consumption-async-per-test-coverage). |
 
-**The code of servlet filters is recorded for the test of the request** (not in v3.0.1; from the release
-after it). A request is bound to its test where it enters the filter chain (`FilterChain.doFilter`), so the
+**The code of servlet filters is recorded for the test of the request** (from v3.0.2). A request is bound to its test where it enters the filter chain (`FilterChain.doFilter`), so the
 code of the filters in front of the servlet (Spring Security, a JWT filter of the application), a path on
 which a filter answers 401/403 by itself, and the filter code that runs after the servlet all reach that
 test's exec. Up to v3.0.1 a request was bound in `HttpServlet.service`, and filter code reached no test. A
@@ -677,7 +676,7 @@ First get the jar — from [Releases](../../releases/latest), or build it:
 
 ```bash
 # Download a specific version (find the version on the Releases page)
-wget https://github.com/testseam/pjacoco/releases/download/v3.0.1/pjacoco-agent-3.0.1.jar
+wget https://github.com/testseam/pjacoco/releases/download/v3.0.2/pjacoco-agent-3.0.2.jar
 # Or grab the latest release with the gh CLI
 gh release download --repo testseam/pjacoco --pattern 'pjacoco-agent-*.jar'
 # Or build it (JDK 17+ to run Gradle; the artifact targets Java 8)
